@@ -47,6 +47,8 @@
         document.documentElement.append(styles);
       }
       if (mode === 'blocked') {
+        if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+        if (document.pictureInPictureElement) void document.exitPictureInPicture().catch(() => {});
         document.documentElement.append(cover);
         document.querySelectorAll('audio,video').forEach((m) => (m as HTMLMediaElement).pause());
       }

@@ -44,6 +44,11 @@ async function blocked(url) {
   const page = await tab(url);
   await page.waitForURL(base + '#blocked');
   await page.locator('body.locked').waitFor();
+  if (url === 'https://x.com/home') {
+    assert.equal(await page.locator('#start').innerText(), 'Return to task →');
+    await page.click('#start');
+    assert.equal(await page.locator('#count').innerText(), '3');
+  }
   await page.close();
 }
 try {
@@ -114,6 +119,38 @@ try {
   const free = await tab('https://www.reddit.com/');
   await free.locator('#feed').waitFor();
   console.log('Expiry released the feed');
+  await restarted.click('#queue');
+  await restarted.fill('input[name=title]', 'Read about queues');
+  await restarted.fill('input[name=note]', 'Sketch a queue');
+  await restarted.locator('#add button').click();
+  await restarted.getByText('Read about queues').click();
+  await restarted.click('#edit');
+  await restarted.fill('#next', 'Implement enqueue');
+  await restarted.locator('#update .primary').click();
+  await restarted.reload();
+  await restarted.getByText('Implement enqueue').waitFor();
+  await restarted.click('#hours');
+  await restarted.check('#weekdays');
+  await restarted.check('#weekends');
+  for (const key of ['weekdays', 'weekends']) {
+    await restarted.fill('#' + key + 'Start', '00:00');
+    await restarted.fill('#' + key + 'End', '23:59');
+  }
+  await restarted.locator('#schedule .primary').click();
+  const minute = await restarted.evaluate(() => {
+    const n = new Date();
+    return n.getHours() * 60 + n.getMinutes();
+  });
+  if (minute < 1439) {
+    await restarted.locator('body.locked').waitFor();
+    await free.locator('#feed').waitFor({ state: 'hidden' });
+    await restarted.click('#hours');
+    await restarted.uncheck('#weekdays');
+    await restarted.uncheck('#weekends');
+    await restarted.locator('#schedule .primary').click();
+    await blocked('https://reddit.com/');
+    console.log('Queue, notes, automatic protection and schedule changes passed');
+  }
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();

@@ -11,6 +11,7 @@ const durationButtons = document.querySelectorAll<HTMLButtonElement>('[data-time
 let state: State;
 let minutes = 10;
 let busy = false;
+let displayedMinute = 0;
 
 function error(message: string) {
   const target = document.querySelector('dialog[open]') ?? document.body;
@@ -41,6 +42,12 @@ function tick() {
   if (!state) return;
   const session = state.session;
   const now = Date.now();
+  // Keep the projected end time accurate even if the page was left open.
+  if (displayedMinute !== Math.floor(now / 60000)) {
+    render();
+    if (dialog('settings').open) preview();
+    return;
+  }
   const seconds = session
     ? Math.max(0, Math.ceil((session.ends - (session.pausedAt || now)) / 1000))
     : minutes * 60;
@@ -57,6 +64,7 @@ function render() {
   const { tasks, until, session, schedule } = state;
   const task = tasks[0];
   const now = Date.now();
+  displayedMinute = Math.floor(now / 60000);
   const locked = until > now;
   const paused = !!session?.pausedAt;
   const end = endOfLock(state, now, now + minutes * 60000);
@@ -75,7 +83,15 @@ function render() {
   text('count', String(tasks.length));
   text(
     'start',
-    !task ? 'Add a task' : !session ? 'Start ' + minutes + ' min →' : paused ? 'Resume →' : 'Mark done ✓',
+    !task
+      ? 'Add a task'
+      : !session
+        ? 'Start ' + minutes + ' min →'
+        : paused
+          ? 'Resume →'
+          : task.url
+            ? 'Return to task →'
+            : 'Mark done ✓',
   );
   text(
     'promise',
@@ -98,8 +114,8 @@ function render() {
   visible('active', !!session);
   visible('break', !!session && !paused);
   visible('dial', !!task);
-  visible('done', !!task && !session);
-  visible('resource', !!task?.url);
+  visible('done', !!task && (!session || !!task.url));
+  visible('resource', !!task?.url && !session);
   visible('video', !!task);
   for (const b of durationButtons) b.setAttribute('aria-pressed', String(minutes === Number(b.dataset.time)));
   if (dialog('videos').open) renderLesson();
@@ -117,7 +133,11 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('.close'))
 
 el('start').onclick = async () => {
   if (!state.tasks.length) return showTasks();
-  if (state.session && !state.session.pausedAt) return void send({ type: 'done' });
+  if (state.session && !state.session.pausedAt) {
+    const task = state.tasks[0];
+    if (task.url) return void openResource(task.url);
+    return void send({ type: 'done' });
+  }
   const ok = await send(state.session ? { type: 'resume' } : { type: 'start', minutes });
   if (ok && state.tasks[0]?.url) await openResource(state.tasks[0].url);
 };

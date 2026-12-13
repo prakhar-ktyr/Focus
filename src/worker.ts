@@ -93,7 +93,7 @@ function dispatch(action: Action): Promise<State> {
 }
 
 async function dashboard() {
-  const tabs = await chrome.tabs.query({ url: base + '*' });
+  const tabs = await chrome.tabs.query({ url: base + '*' }).catch(() => []);
   const existing = tabs.find((t) => t.url === base);
   if (!existing) return chrome.tabs.create({ url: base });
   await chrome.tabs.update(existing.id!, { active: true });

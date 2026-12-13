@@ -2,6 +2,8 @@
 
 A local study queue and distraction blocker. Set protected hours once, or start a 10, 25 or 50 minute session. During protection, X, Reddit and YouTube feeds stay closed, even between tasks or while the timer is paused.
 
+![Focus study queue showing the next task and a ten-minute timer](docs/study.png)
+
 ## Start on a Mac
 
 Use macOS 13 or newer, the Xcode command line tools and Node.js 22 or newer. Run `npm ci` and `npm run build:mac` to create an ad hoc signed app for your Mac’s architecture.

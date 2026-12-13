@@ -8,7 +8,7 @@ swift scripts/icon.swift dist/Focus.iconset
 iconutil -c icns dist/Focus.iconset -o "$contents/Resources/Focus.icns"
 cp mac/Info.plist "$contents/Info.plist"
 mkdir -p "$contents/Resources/extension"
-cp dist/extension/*.{html,js,css,json} "$contents/Resources/extension/"
+cp dist/extension/*.{html,js,css,json,png} "$contents/Resources/extension/"
 plutil -lint "$contents/Info.plist"
 codesign --force --sign - dist/Focus.app
 codesign --verify --strict dist/Focus.app

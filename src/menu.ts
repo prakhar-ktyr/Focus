@@ -17,9 +17,9 @@ export function notifyMenu(state: State) {
     note: state.tasks[0]?.note ?? '',
     until: state.until,
     session: state.session,
-    proposedEnd: endOfLock(state, now, Math.ceil(now / 60000) * 60000 + 600000),
+    proposedEnd: endOfLock(state, now, now + 600000),
   };
-  const next = JSON.stringify(snapshot);
+  const next = JSON.stringify({ ...snapshot, proposedEnd: Math.floor(snapshot.proposedEnd / 60000) });
   if (next !== last) {
     port.postMessage(snapshot);
     last = next;
