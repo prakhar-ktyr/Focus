@@ -45,7 +45,7 @@ struct SetupView: View {
                 Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 64, height: 64)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Focus for Mac").font(.title.bold())
-                    Text("Protect your study time in Google Chrome.").foregroundStyle(.secondary)
+                    Text("Block selected websites and Mac apps.").foregroundStyle(.secondary)
                 }
             }
             Divider()
@@ -72,10 +72,10 @@ struct SetupView: View {
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([Setup.folder]) }
             }.padding(.leading, 36).disabled(!installed)
             step(3, "Choose your hours",
-                 "In Focus, open Protected hours. Turn on the hours you want and select Connect menu bar. The menu runs while Chrome is open.")
+                 "In Focus, review Ban list. Open Protected hours, select Connect menu bar and choose your hours. App protection continues when Chrome closes.")
             Divider()
             HStack {
-                Text("Only enabled Chrome profiles are covered.").font(.callout).foregroundStyle(.secondary)
+                Text("Websites are filtered in enabled Chrome profiles.").font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 Button("Close") { NSApp.terminate(nil) }
             }

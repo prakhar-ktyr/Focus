@@ -1,0 +1,84 @@
+import AppKit
+
+// LaunchServices runs this helper independently of the Chrome native messaging pipe.
+// It never quits another app, manipulates its data or requires Accessibility access.
+final class AppGuard: NSObject, NSApplicationDelegate {
+    private var policy: AppPolicy?
+    private var status: NSStatusItem?
+    private var lastStatus = ""
+    private var timer: Timer?
+    private let workspace = NSWorkspace.shared
+    private let file = URL(fileURLWithPath: CommandLine.arguments[1])
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        for event in [NSWorkspace.didActivateApplicationNotification,
+                      NSWorkspace.didUnhideApplicationNotification,
+                      NSWorkspace.didLaunchApplicationNotification,
+                      NSWorkspace.didWakeNotification,
+                      NSWorkspace.activeSpaceDidChangeNotification] {
+            workspace.notificationCenter.addObserver(self, selector: #selector(refresh), name: event, object: nil)
+        }
+        // Covers activation races, window restoration and newly synchronised settings.
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+        refresh()
+    }
+
+    @objc private func refresh() {
+        guard let data = try? Data(contentsOf: file),
+              let rules = try? JSONDecoder().decode(AppPolicy.self, from: data),
+              rules.needed else {
+            NSApp.terminate(nil)
+            return
+        }
+        policy = rules
+        let end = rules.end(at: Date())
+        updateIndicator(rules, end: end)
+        guard end != nil else { return }
+        for app in workspace.runningApplications where app.activationPolicy == .regular && !app.isHidden {
+            guard let id = app.bundleIdentifier,
+                  rules.contains(id: id, name: app.localizedName ?? "") else { continue }
+            // Do not close tabs, kill background transfers or discard unsaved work.
+            if !app.hide() && app.isActive {
+                workspace.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }?
+                    .activate(options: [.activateIgnoringOtherApps])
+            }
+        }
+    }
+
+    private func updateIndicator(_ rules: AppPolicy, end: Date?) {
+        // The companion already shows status while Chrome is connected.
+        if NSRunningApplication(processIdentifier: rules.owner)?.bundleIdentifier == "com.prakharktyr.focus" {
+            if let status { NSStatusBar.system.removeStatusItem(status) }
+            status = nil
+            lastStatus = ""
+            return
+        }
+        let detail = end.map { "Apps blocked until " + $0.formatted(date: .omitted, time: .shortened) }
+            ?? "Scheduled app protection"
+        guard detail != lastStatus else { return }
+        lastStatus = detail
+        let item = status ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        status = item
+        item.button?.image = NSImage(systemSymbolName: "shield.lefthalf.filled", accessibilityDescription: "Focus")
+        let menu = NSMenu()
+        menu.addItem(withTitle: detail, action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "Open Chrome to manage Focus", action: nil, keyEquivalent: "")
+        if end == nil {
+            menu.addItem(withTitle: "Quit app protection", action: #selector(quit), keyEquivalent: "").target = self
+        }
+        item.menu = menu
+    }
+
+    @objc private func quit() {
+        if policy?.end(at: Date()) == nil { NSApp.terminate(nil) }
+    }
+}
+
+guard CommandLine.arguments.count >= 2 else { exit(1) }
+let delegate = AppGuard()
+let application = NSApplication.shared
+application.setActivationPolicy(.accessory)
+application.delegate = delegate
+application.run()

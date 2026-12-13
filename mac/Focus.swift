@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 enum Focus {
@@ -22,6 +23,8 @@ struct Snapshot: Codable {
     let until: Double
     let session: Session?
     let proposedEnd: Double
+    let apps: [String]?
+    let schedule: AppPolicy.Schedule?
 
     static func date(_ milliseconds: Double) -> Date {
         Date(timeIntervalSince1970: milliseconds / 1000)
@@ -31,21 +34,55 @@ struct Snapshot: Codable {
 // Chrome owns the lifetime of this process. Only framed JSON goes to stdout.
 final class Bridge: ObservableObject {
     @Published var snapshot: Snapshot?
+    @Published var appStatus = "Waiting for settings"
+    private let launcher = GuardLauncher()
 
     init() {
-        send("ready")
+        send("ready", fields: ["version":2])
         DispatchQueue.global(qos: .userInitiated).async {
             while let header = Self.read(4) {
                 let count = Int(header.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) })
-                guard (1...65536).contains(count), let bytes = Self.read(count),
-                      let snapshot = try? JSONDecoder().decode(Snapshot.self, from: bytes) else { break }
-                DispatchQueue.main.async {
-                    self.snapshot = snapshot
-                    self.send("synced")
-                }
+                guard (1...131072).contains(count), let bytes = Self.read(count) else { break }
+                DispatchQueue.main.async { self.receive(bytes) }
             }
             DispatchQueue.main.async { NSApp.terminate(nil) }
         }
+    }
+
+    private func receive(_ bytes: Data) {
+        if let message = try? JSONDecoder().decode([String:String].self, from: bytes) {
+            if message["type"] == "pick" { chooseApp() }
+            if message["type"] == "disconnect", let current = snapshot,
+               current.until <= Date().timeIntervalSince1970 * 1000, let schedule = current.schedule {
+                let policy = AppPolicy(apps: [], until: 0, schedule: schedule, owner: getpid())
+                launcher.update(policy) { ok in if ok { self.send("disconnected") } }
+            }
+            return
+        }
+        guard let next = try? JSONDecoder().decode(Snapshot.self, from: bytes) else { return }
+        snapshot = next
+        guard let apps = next.apps, let schedule = next.schedule else {
+            appStatus = "Reload the updated Chrome extension"
+            send("synced", fields: ["guard":false])
+            return
+        }
+        let policy = AppPolicy(apps: apps, until: next.until, schedule: schedule, owner: getpid())
+        launcher.update(policy) { ok in
+            self.appStatus = ok ? (apps.isEmpty ? "Websites only" : "App protection connected") : "App protection unavailable"
+            self.send("synced", fields: ["guard":ok])
+        }
+    }
+
+    private func chooseApp() {
+        let panel = NSOpenPanel()
+        panel.title = "Add a Mac app to Focus"
+        panel.prompt = "Add to list"
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowsMultipleSelection = false
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url, let id = Bundle(url:url)?.bundleIdentifier else { return }
+        send("picked", fields:["id":id,"name":url.deletingPathExtension().lastPathComponent])
     }
 
     private static func read(_ count: Int) -> Data? {
@@ -58,8 +95,10 @@ final class Bridge: ObservableObject {
         return data
     }
 
-    func send(_ type: String) {
-        guard let bytes = try? JSONEncoder().encode(["type": type]) else { return }
+    func send(_ type: String, fields: [String:Any] = [:]) {
+        var message = fields
+        message["type"] = type
+        guard let bytes = try? JSONSerialization.data(withJSONObject:message) else { return }
         var size = UInt32(bytes.count)
         var packet = Data(bytes: &size, count: 4)
         packet.append(bytes)
@@ -88,11 +127,11 @@ struct Panel: View {
             HStack {
                 Label("Focus", systemImage: "scope").font(.headline)
                 Spacer()
-                Text("Chrome").foregroundStyle(.secondary).font(.caption)
+                Text(bridge.appStatus).foregroundStyle(.secondary).font(.caption)
             }
             if let s = bridge.snapshot {
                 let protected = s.until > Date().timeIntervalSince1970 * 1000
-                Label(protected ? "Feeds off until " + Self.time(s.until) : "Feeds available",
+                Label(protected ? "Protected until " + Self.time(s.until) : "Protection off",
                       systemImage: protected ? "lock.fill" : "lock.open")
                     .font(.callout.weight(.medium)).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10).background(.green.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
@@ -116,7 +155,7 @@ struct Panel: View {
                         Button("Stop timer") { bridge.send("stop") }
                     }
                 } else if !s.title.isEmpty {
-                    Text("Starting blocks feeds until " + Self.time(s.proposedEnd) + ". No early unlock.")
+                    Text("Starting locks the ban list until " + Self.time(s.proposedEnd) + ". No early unlock.")
                         .font(.caption).foregroundStyle(.secondary)
                     Button { bridge.send("start") } label: {
                         Text("Start 10 minutes").frame(maxWidth: .infinity)
@@ -129,7 +168,9 @@ struct Panel: View {
             HStack {
                 Button("Open Focus") { bridge.send("dashboard") }
                 Spacer()
-                Button("Hide menu") { bridge.send("hide") }.buttonStyle(.plain).foregroundStyle(.secondary)
+                if bridge.snapshot?.until == 0 {
+                    Button("Disconnect") { bridge.send("hide") }.buttonStyle(.plain).foregroundStyle(.secondary)
+                }
             }
         }.padding(18).frame(width: 310).tint(Color(red: 0.08, green: 0.39, blue: 0.29))
     }

@@ -1,7 +1,9 @@
+import { appIDs } from './bans.js';
 import { endOfLock, type Action, type State } from './policy.js';
 
 let port: chrome.runtime.Port | undefined;
 let ready = false;
+let version = 0;
 let last = '';
 type Options = {
   dispatch: (action: Action) => Promise<State>;
@@ -13,6 +15,8 @@ export function notifyMenu(state: State) {
   if (!port || !ready) return;
   const now = Date.now();
   const snapshot = {
+    apps: appIDs(state.bans),
+    schedule: state.schedule,
     title: state.tasks[0]?.title ?? '',
     note: state.tasks[0]?.note ?? '',
     until: state.until,
@@ -26,12 +30,22 @@ export function notifyMenu(state: State) {
   }
 }
 
-export async function hideMenu() {
+export function pickApp() {
+  if (!ready || !port || version !== 2) return false;
+  port.postMessage({ type: 'pick' });
+  return true;
+}
+export async function hideMenu(state: State) {
+  if (state.until) return;
+  if (ready && port && version === 2) port.postMessage({ type: 'disconnect' });
+  else await disconnect();
+}
+async function disconnect() {
   await chrome.storage.local.set({ useMenu: false });
   port?.disconnect();
   port = undefined;
   ready = false;
-  await chrome.storage.session.set({ menu: 'off' });
+  await chrome.storage.session.set({ menu: 'off', macVersion: 0, guardStatus: false });
 }
 
 export async function connectMenu({ dispatch, dashboard, openResource }: Options) {
@@ -47,19 +61,33 @@ export async function connectMenu({ dispatch, dashboard, openResource }: Options
     ready = false;
     void chrome.storage.session.set({ menu: 'unavailable', menuFailure: reason || 'Connection lost' });
   });
-  connection.onMessage.addListener(async ({ type }) => {
+  connection.onMessage.addListener(async (message) => {
+    const type = message.type;
     if (connection !== port) return;
     switch (type) {
       case 'ready':
+        version = message.version ?? 1;
         ready = true;
         await dispatch({ type: 'read' });
         break;
       case 'synced':
         await chrome.storage.local.set({ useMenu: true });
-        await chrome.storage.session.set({ menu: 'connected' });
+        await chrome.storage.session.set({
+          menu: 'connected',
+          macVersion: version,
+          guardStatus: message.guard === true,
+        });
         break;
       case 'hide':
-        await hideMenu();
+        await hideMenu(await dispatch({ type: 'read' }));
+        break;
+      case 'disconnected':
+        await disconnect();
+        break;
+      case 'picked':
+        await chrome.storage.session.set({
+          pickedApp: { id: message.id, name: message.name, at: Date.now() },
+        });
         break;
       case 'dashboard':
         await dashboard();

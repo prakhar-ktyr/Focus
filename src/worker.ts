@@ -1,5 +1,5 @@
 import { domains, matches, optionalDomains } from './bans.js';
-import { notifyMenu, connectMenu, hideMenu } from './menu.js';
+import { pickApp, notifyMenu, connectMenu, hideMenu } from './menu.js';
 import { openResource } from './resource.js';
 import { initial, nextStart, permittedVideo, update, watchURL, type Action, type State } from './policy.js';
 
@@ -141,7 +141,11 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 chrome.alarms.onAlarm.addListener(() => void dispatch(read));
 chrome.runtime.onStartup.addListener(() => void dispatch(read));
 chrome.runtime.onMessage.addListener(
-  (action: Action | { type: 'guard' | 'dashboard' | 'connectMenu' | 'hideMenu' }, sender, reply) => {
+  (
+    action: Action | { type: 'guard' | 'dashboard' | 'connectMenu' | 'hideMenu' | 'pickApp' },
+    sender,
+    reply,
+  ) => {
     if (sender.id !== chrome.runtime.id) return;
     if (action.type === 'guard') {
       dispatch(read)
@@ -151,9 +155,15 @@ chrome.runtime.onMessage.addListener(
       void dashboard();
       return;
     } else if (sender.url?.split('#')[0] === base) {
+      if (action.type === 'pickApp') {
+        reply(pickApp());
+        return;
+      }
       if (action.type === 'connectMenu' || action.type === 'hideMenu') {
         const operation =
-          action.type === 'connectMenu' ? connectMenu({ dispatch, dashboard, openResource }) : hideMenu();
+          action.type === 'connectMenu'
+            ? connectMenu({ dispatch, dashboard, openResource })
+            : dispatch(read).then(hideMenu);
         operation.then(() => reply(true)).catch(() => reply(false));
         return true;
       }
