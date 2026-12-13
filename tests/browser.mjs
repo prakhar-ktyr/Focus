@@ -80,7 +80,7 @@ try {
   assert.equal(
     await browser
       .serviceWorkers()[0]
-      .evaluate(async () => (await chrome.storage.session.get('resource')).resource.url),
+      .evaluate(async () => (await chrome.storage.session.get('tutorialTab')).tutorialTab.url),
     'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
   );
   await tutorial.goto('https://www.youtube.com/watch?v=dQw4w9WgXcQ');

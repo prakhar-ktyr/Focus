@@ -1,3 +1,5 @@
+import { notifyMenu, connectMenu, hideMenu } from './menu.js';
+import { openResource } from './resource.js';
 import {
   domains,
   initial,
@@ -83,6 +85,7 @@ function dispatch(action: Action): Promise<State> {
     const state = update((saved as State | undefined) ?? initial(), action, now);
     if (JSON.stringify(saved) !== JSON.stringify(state)) await chrome.storage.local.set({ state });
     await enforce(state, now);
+    notifyMenu(state);
     return state;
   });
   queue = run.catch(() => {});
@@ -103,22 +106,30 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 });
 chrome.alarms.onAlarm.addListener(() => void dispatch(read));
 chrome.runtime.onStartup.addListener(() => void dispatch(read));
-chrome.runtime.onMessage.addListener((action: Action | { type: 'guard' | 'dashboard' }, sender, reply) => {
-  if (sender.id !== chrome.runtime.id) return;
-  if (action.type === 'guard') {
-    dispatch(read)
-      .then((s) => reply(guardState(s)))
-      .catch(() => reply(null));
-  } else if (action.type === 'dashboard') {
-    void dashboard();
-    return;
-  } else if (sender.url?.split('#')[0] === base) {
-    dispatch(action as Action)
-      .then((state) => reply({ state }))
-      .catch((error) => reply({ error: error.message }));
-  } else return;
-  return true;
-});
+chrome.runtime.onMessage.addListener(
+  (action: Action | { type: 'guard' | 'dashboard' | 'connectMenu' | 'hideMenu' }, sender, reply) => {
+    if (sender.id !== chrome.runtime.id) return;
+    if (action.type === 'guard') {
+      dispatch(read)
+        .then((s) => reply(guardState(s)))
+        .catch(() => reply(null));
+    } else if (action.type === 'dashboard') {
+      void dashboard();
+      return;
+    } else if (sender.url?.split('#')[0] === base) {
+      if (action.type === 'connectMenu' || action.type === 'hideMenu') {
+        const operation =
+          action.type === 'connectMenu' ? connectMenu({ dispatch, dashboard, openResource }) : hideMenu();
+        operation.then(() => reply(true)).catch(() => reply(false));
+        return true;
+      }
+      dispatch(action as Action)
+        .then((state) => reply({ state }))
+        .catch((error) => reply({ error: error.message }));
+    } else return;
+    return true;
+  },
+);
 
 async function boot() {
   await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
@@ -126,5 +137,7 @@ async function boot() {
   if (!(await chrome.alarms.get('reconcile')))
     await chrome.alarms.create('reconcile', { periodInMinutes: 1 });
   await dispatch(read);
+  const { useMenu } = await chrome.storage.local.get('useMenu');
+  if (useMenu) await connectMenu({ dispatch, dashboard, openResource });
 }
 void boot();

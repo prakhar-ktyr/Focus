@@ -1,3 +1,4 @@
+import { openResource } from './resource.js';
 import { endOfLock, lesson, nextStart, watchURL, type Action, type Hours, type State } from './policy.js';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -113,25 +114,6 @@ for (const b of durationButtons)
   };
 for (const b of document.querySelectorAll<HTMLButtonElement>('.close'))
   b.onclick = () => b.closest('dialog')!.close();
-
-async function openResource(url: string) {
-  // Reuse the tab we opened without asking Chrome for access to browsing history.
-  const { resource } = await chrome.storage.session.get('resource');
-  const prior = resource as { url: string; id: number } | undefined;
-  if (prior?.url === url) {
-    try {
-      const tab = await chrome.tabs.update(prior.id, { active: true });
-      if (tab) {
-        await chrome.windows.update(tab.windowId, { focused: true });
-        return;
-      }
-    } catch {
-      /* Tab closed. Open the resource again. */
-    }
-  }
-  const tab = await chrome.tabs.create({ url });
-  await chrome.storage.session.set({ resource: { url, id: tab.id } });
-}
 
 el('start').onclick = async () => {
   if (!state.tasks.length) return showTasks();
@@ -268,6 +250,7 @@ el('hours').onclick = async () => {
       (incognito ? 'enabled.' : 'off. Enable it in Chrome’s extension details if needed.') +
       ' Other profiles and browsers have separate settings.',
   );
+  await menuStatus();
   dialog('settings').showModal();
 };
 el('schedule').oninput = preview;
@@ -284,3 +267,28 @@ document.addEventListener('visibilitychange', () => {
 });
 void send({ type: 'read' });
 setInterval(tick, 1000);
+
+async function menuStatus() {
+  const { menu } = await chrome.storage.session.get('menu');
+  text(
+    'menu',
+    menu === 'connected' ? 'Hide menu bar icon' : menu === 'connecting' ? 'Connecting…' : 'Connect menu bar',
+  );
+  text(
+    'menuHelp',
+    menu === 'connected'
+      ? 'Connected to Focus on this Mac.'
+      : menu === 'unavailable'
+        ? 'Open Focus.app and prepare the extension, then try again.'
+        : 'Share the current task and timer with Focus.app on this Mac.',
+  );
+  el<HTMLButtonElement>('menu').disabled = menu === 'connecting';
+}
+el('menu').onclick = async () => {
+  const { menu } = await chrome.storage.session.get('menu');
+  await chrome.runtime.sendMessage({ type: menu === 'connected' ? 'hideMenu' : 'connectMenu' });
+  await menuStatus();
+};
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'session' && changes.menu) void menuStatus();
+});
