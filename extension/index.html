@@ -12,6 +12,7 @@
       <div class="brand"><span class="mark"></span>Focus</div>
       <nav>
         <button class="plain" id="queue">Tasks <span id="count"></span></button>
+        <button class="plain" id="bans">Ban list</button>
         <button class="outline" id="hours">Protected hours</button>
       </nav>
     </header>
@@ -55,6 +56,26 @@
       <footer><span id="summary"></span><span id="complete"></span></footer>
     </main>
     <p id="error" role="alert" hidden></p>
+    <dialog id="banList">
+      <div class="heading">
+        <h2>Ban list</h2>
+        <button class="close" aria-label="Close">×</button>
+      </div>
+      <div class="segments" role="group" aria-label="Ban categories">
+        <button id="showSites">Websites</button><button id="showApps">Mac apps</button>
+      </div>
+      <p id="banInfo"></p>
+      <form id="addSite" class="row">
+        <input id="domain" aria-label="Website domain" required placeholder="Add a domain or URL" />
+        <button class="outline">Add</button>
+      </form>
+      <button id="pickApp" class="outline">Choose another Mac app…</button>
+      <div id="choices"></div>
+      <div class="heading">
+        <button class="plain" id="defaultBans">Restore defaults</button>
+        <button class="primary" id="saveBans">Save ban list</button>
+      </div>
+    </dialog>
     <dialog id="settings">
       <form id="schedule">
         <div class="heading">
@@ -62,8 +83,8 @@
           <button type="button" class="close" aria-label="Close">×</button>
         </div>
         <p>
-          Block X, Reddit and YouTube feeds automatically, even when no timer is running. Times follow your
-          Mac’s local clock.
+          Block your selected websites and apps automatically, even when no timer is running. Times follow
+          your Mac’s local clock.
         </p>
         <div class="times">
           <label><input type="checkbox" id="weekdays" /> Weekdays</label>

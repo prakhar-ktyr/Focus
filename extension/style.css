@@ -454,3 +454,80 @@ h3 {
     flex-wrap: wrap;
   }
 }
+#banList {
+  width: min(590px, 95vw);
+  max-height: 92vh;
+}
+#banList .segments {
+  margin-top: 16px;
+}
+#banList .segments button {
+  flex: 1;
+}
+#banList .row input {
+  margin: 0;
+}
+#banInfo {
+  font-size: 14px;
+}
+#choices {
+  max-height: 38vh;
+  overflow: auto;
+  margin: 18px 0;
+  border-block: 1px solid var(--border);
+  padding-bottom: 10px;
+}
+#choices h3 {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 12px 6px 4px;
+}
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr));
+  gap: 3px;
+}
+.choices label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 9px;
+  padding: 9px 7px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.choices label:hover {
+  background: var(--page);
+}
+.choices label:has(:checked) {
+  background: var(--tint);
+  color: var(--accent);
+}
+.choices input {
+  flex: none;
+}
+.choices small {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 12px;
+}
+#banList #error {
+  margin: 8px 0;
+  padding: 8px;
+  font-size: 14px;
+}
+@media (max-width: 700px) {
+  nav {
+    flex-wrap: wrap;
+  }
+  .status {
+    flex-wrap: wrap;
+  }
+  #coverage {
+    display: inline;
+  }
+  .heading {
+    flex-wrap: wrap;
+  }
+}

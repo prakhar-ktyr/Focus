@@ -1,35 +1,28 @@
+import { domains, matches, optionalDomains } from './bans.js';
 import { notifyMenu, connectMenu, hideMenu } from './menu.js';
 import { openResource } from './resource.js';
-import {
-  domains,
-  initial,
-  nextStart,
-  permittedVideo,
-  update,
-  watchURL,
-  type Action,
-  type State,
-} from './policy.js';
+import { initial, nextStart, permittedVideo, update, watchURL, type Action, type State } from './policy.js';
 
 const dnr = chrome.declarativeNetRequest;
 const base = chrome.runtime.getURL('index.html');
 const read = { type: 'read' } as const;
 
 function rules(state: State): chrome.declarativeNetRequest.Rule[] {
-  if (!state.until) return [];
+  const sites = domains(state.bans);
+  if (!state.until || !sites.length) return [];
   const type = dnr.RuleActionType;
   const resource = dnr.ResourceType;
   const result: chrome.declarativeNetRequest.Rule[] = [
     {
       id: 1,
       priority: 1,
-      condition: { requestDomains: domains, resourceTypes: [resource.MAIN_FRAME] },
+      condition: { requestDomains: sites, resourceTypes: [resource.MAIN_FRAME] },
       action: { type: type.REDIRECT, redirect: { extensionPath: '/blocked.html' } },
     },
     {
       id: 2,
       priority: 1,
-      condition: { requestDomains: domains, resourceTypes: [resource.SUB_FRAME] },
+      condition: { requestDomains: sites, resourceTypes: [resource.SUB_FRAME] },
       action: { type: type.BLOCK },
     },
   ];
@@ -50,7 +43,42 @@ function rules(state: State): chrome.declarativeNetRequest.Rule[] {
 
 function guardState(state: State) {
   const video = permittedVideo(state);
-  return { until: state.until, lesson: video ? watchURL(video) : '', ends: state.session?.ends };
+  return {
+    sites: domains(state.bans),
+    until: state.until,
+    lesson: video ? watchURL(video) : '',
+    ends: state.session?.ends,
+  };
+}
+
+const dynamicID = 'focus-custom-sites';
+let priorSites: string | undefined;
+
+async function registerSites(state: State) {
+  const sites = domains(state.bans);
+  const key = JSON.stringify(sites);
+  if (priorSites === key) return;
+  const extra = matches(optionalDomains(state.bans));
+  const registered = await chrome.scripting.getRegisteredContentScripts({ ids: [dynamicID] });
+  if (extra.length) {
+    const spec: chrome.scripting.RegisteredContentScript = {
+      id: dynamicID,
+      js: ['guard.js'],
+      matches: extra,
+      runAt: 'document_start',
+      allFrames: true,
+    };
+    if (registered.length) await chrome.scripting.updateContentScripts([spec]);
+    else await chrome.scripting.registerContentScripts([spec]);
+  } else if (registered.length) await chrome.scripting.unregisterContentScripts({ ids: [dynamicID] });
+  priorSites = key;
+  if (!sites.length) return;
+  // Attach to tabs opened before the extension or a custom domain was added.
+  const tabs = await chrome.tabs.query({ url: matches(sites) });
+  for (const tab of tabs)
+    if (tab.id !== undefined) {
+      void chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['guard.js'] }).catch(() => {});
+    }
 }
 
 let lastGuard = '';
@@ -83,6 +111,12 @@ function dispatch(action: Action): Promise<State> {
     const { state: saved } = await chrome.storage.local.get('state');
     const now = Date.now();
     const state = update((saved as State | undefined) ?? initial(), action, now);
+    if (action.type === 'bans') {
+      const origins = matches(optionalDomains(state.bans));
+      if (origins.length && !(await chrome.permissions.contains({ origins })))
+        throw Error('Grant access to each selected website to save the list.');
+    }
+    await registerSites(state);
     if (JSON.stringify(saved) !== JSON.stringify(state)) await chrome.storage.local.set({ state });
     await enforce(state, now);
     notifyMenu(state);

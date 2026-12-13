@@ -1,6 +1,9 @@
 // Runs only on the seven restricted domains. Do not read page text or send URLs.
 (() => {
-  type Guard = { until: number; lesson: string; ends?: number };
+  const page = globalThis as typeof globalThis & { focusGuardLoaded?: boolean };
+  if (page.focusGuardLoaded) return;
+  page.focusGuardLoaded = true;
+  type Guard = { sites: string[]; until: number; lesson: string; ends?: number };
   let state: Guard | undefined;
   let mode = '';
   let timer: number | undefined;
@@ -36,7 +39,9 @@
     const now = Date.now();
     const allowed =
       state?.lesson && location.href === state.lesson && (state.ends ?? 0) > now && window === top;
-    const next = !state || state.until <= now ? 'free' : allowed ? 'lesson' : 'blocked';
+    const hostname = location.hostname.toLowerCase().replace(/[.]$/, '');
+    const listed = state?.sites.some((d) => hostname === d || hostname.endsWith('.' + d));
+    const next = !state || !listed || state.until <= now ? 'free' : allowed ? 'lesson' : 'blocked';
     if (next !== mode) {
       mode = next;
       cover.remove();

@@ -1,8 +1,10 @@
+import { defaultBans, domains, includesSite, validateBans, type Bans } from './bans.js';
 export type Hours = { enabled: boolean; start: string; end: string };
 export type Schedule = { weekdays: Hours; weekends: Hours };
 export type Task = { id: string; title: string; note: string; url: string; video?: string };
 export type State = {
   schedule: Schedule;
+  bans: Bans;
   tasks: Task[];
   // The first task is the selected one. Only an expired lock can be removed.
   until: number;
@@ -13,6 +15,7 @@ export type State = {
 
 export type Action =
   | { type: 'read' | 'pause' | 'resume' | 'stop' | 'done' | 'removeVideo' }
+  | { type: 'bans'; bans: Bans }
   | { type: 'start'; minutes: number }
   | { type: 'schedule'; schedule: Schedule }
   | { type: 'add'; title: string; note: string; url: string }
@@ -25,6 +28,7 @@ export const initial = (): State => ({
     weekdays: { enabled: false, start: '20:00', end: '21:30' },
     weekends: { enabled: false, start: '06:00', end: '16:00' },
   },
+  bans: defaultBans(),
   tasks: [
     {
       id: 'two-sum',
@@ -48,16 +52,6 @@ export const initial = (): State => ({
   until: 0,
   completed: 0,
 });
-
-export const domains = [
-  'x.com',
-  'twitter.com',
-  'reddit.com',
-  'redd.it',
-  'youtube.com',
-  'youtu.be',
-  'youtube-nocookie.com',
-];
 
 export function videoID(link: string): string {
   const url = new URL(link.trim());
@@ -135,10 +129,15 @@ function validateHours(h: Hours) {
 
 export function update(current: State, action: Action, now: number): State {
   const s = structuredClone(current);
+  s.bans ??= defaultBans(); // v0.1 profiles
   advance(s, now);
   const task = s.tasks[0];
   switch (action.type) {
     case 'read':
+      break;
+    case 'bans':
+      if (s.until) throw Error('Edit the ban list after this protected window ends.');
+      s.bans = validateBans(action.bans);
       break;
     case 'schedule':
       validateHours(action.schedule.weekdays);
@@ -190,7 +189,7 @@ export function update(current: State, action: Action, now: number): State {
         const parsed = new URL(url);
         if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password)
           throw Error('Use a web address without sign-in information.');
-        if (domains.some((domain) => parsed.hostname === domain || parsed.hostname.endsWith('.' + domain)))
+        if (includesSite(parsed.hostname, domains(s.bans)))
           throw Error('Use a study resource here. Attach a YouTube video separately.');
       }
       s.tasks.push({ id: crypto.randomUUID(), title, url, note: action.note.trim() });

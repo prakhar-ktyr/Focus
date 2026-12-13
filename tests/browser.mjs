@@ -53,6 +53,12 @@ async function blocked(url) {
 }
 try {
   const page = await launch();
+  await page.click('#bans');
+  await page.getByRole('checkbox', { name: /Facebook/ }).click();
+  await page.click('#showApps');
+  assert(await page.getByRole('checkbox', { name: 'Safari' }).isChecked());
+  await page.click('#saveBans');
+  await page.locator('#banList').waitFor({ state: 'hidden' });
   const reddit = await tab('https://old.reddit.com/');
   await reddit.locator('#feed').waitFor();
   await page.bringToFront();
@@ -60,9 +66,17 @@ try {
   await page.click('#start');
   await page.locator('body.locked').waitFor();
   await reddit.locator('#feed').waitFor({ state: 'hidden' });
-  console.log('Existing tab covered');
+  await page.click('#bans');
+  assert.equal(await page.locator('#saveBans').isVisible(), false);
+  assert.equal(await page.getByRole('checkbox', { name: /Instagram/ }).isDisabled(), true);
+  await page.keyboard.press('Escape');
+  const unlisted = await tab('https://www.facebook.com/');
+  await unlisted.locator('#feed').waitFor();
+  console.log('Existing tab covered, unlisted site accessible, active lists locked');
   for (const url of [
     'https://x.com/home',
+    'https://instagram.com/',
+    'https://mobile.tiktok.com/',
     'https://twitter.com/',
     'https://www.reddit.com/',
     'https://youtube.com/',

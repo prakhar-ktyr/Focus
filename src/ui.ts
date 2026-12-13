@@ -1,3 +1,4 @@
+import { initBanList } from './list.js';
 import { openResource } from './resource.js';
 import { endOfLock, lesson, nextStart, watchURL, type Action, type Hours, type State } from './policy.js';
 
@@ -15,7 +16,8 @@ let displayedMinute = 0;
 
 function error(message: string) {
   const target = document.querySelector('dialog[open]') ?? document.body;
-  target.append(el('error'));
+  if (target.id === 'banList') target.querySelector('#choices')!.before(el('error'));
+  else target.append(el('error'));
   text('error', message);
   visible('error', true);
 }
@@ -71,7 +73,7 @@ function render() {
   const next = nextStart(schedule, now);
   document.querySelector('main')!.hidden = false;
   document.body.classList.toggle('locked', locked);
-  text('status', locked ? 'Feeds off until ' + time(until) : 'Feeds available');
+  text('status', locked ? 'Protected until ' + time(until) : 'Protection off');
   text('label', !task ? 'Queue complete' : paused ? 'On a break' : session ? 'In progress' : 'Up next');
   text('title', task?.title ?? 'Ready for a new task?');
   text(
@@ -81,6 +83,7 @@ function render() {
       : 'Add a task and its first step to your study queue.',
   );
   text('count', String(tasks.length));
+  void coverage();
   text(
     'start',
     !task
@@ -98,8 +101,8 @@ function render() {
     !task && !locked
       ? 'Scheduled protection works even with an empty queue.'
       : session || !task
-        ? 'X, Reddit and YouTube feeds stay off until ' + time(until) + ', including during breaks.'
-        : 'Starting keeps X, Reddit and YouTube feeds off until ' + time(end) + '. No early unlock.',
+        ? 'Your ban list stays active until ' + time(until) + ', including during breaks.'
+        : 'Starting activates your ban list until ' + time(end) + '. No early unlock.',
   );
   text('videoLabel', lesson(state) ? 'Study tutorial' : 'Add tutorial');
   text('complete', state.completed + (state.completed === 1 ? ' task done' : ' tasks done'));
@@ -252,7 +255,7 @@ function preview() {
   text(
     'effect',
     end
-      ? 'After saving, feeds stay off until ' + time(end) + '. You can’t shorten a running block.'
+      ? 'After saving, protection stays on until ' + time(end) + '. You can’t shorten a running block.'
       : 'A protected window cannot be shortened once it begins. Choose start and end times on the same day.',
   );
 }
@@ -285,6 +288,23 @@ chrome.storage.onChanged.addListener((changes, area) => {
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) void send({ type: 'read' });
 });
+initBanList(() => state, send, error);
+async function coverage() {
+  const { menu, macVersion, guardStatus } = await chrome.storage.session.get([
+    'menu',
+    'macVersion',
+    'guardStatus',
+  ]);
+  if (!state) return;
+  const appCount = state.bans.apps.length;
+  const connected = menu === 'connected' && macVersion === 2 && guardStatus !== false;
+  text(
+    'coverage',
+    state.bans.sites.length +
+      ' sites · ' +
+      (!appCount ? 'No app bans' : connected ? appCount + ' app groups' : 'Mac protection offline'),
+  );
+}
 void send({ type: 'read' });
 setInterval(tick, 1000);
 
@@ -292,17 +312,17 @@ async function menuStatus() {
   const { menu } = await chrome.storage.session.get('menu');
   text(
     'menu',
-    menu === 'connected' ? 'Hide menu bar icon' : menu === 'connecting' ? 'Connecting…' : 'Connect menu bar',
+    menu === 'connected' ? 'Disconnect Mac' : menu === 'connecting' ? 'Connecting…' : 'Connect menu bar',
   );
   text(
     'menuHelp',
     menu === 'connected'
-      ? 'Connected to Focus on this Mac.'
+      ? 'Connected. Disconnecting stops future app protection.'
       : menu === 'unavailable'
         ? 'Open Focus.app and prepare the extension, then try again.'
         : 'Share the current task and timer with Focus.app on this Mac.',
   );
-  el<HTMLButtonElement>('menu').disabled = menu === 'connecting';
+  el<HTMLButtonElement>('menu').disabled = menu === 'connecting' || (menu === 'connected' && !!state?.until);
 }
 el('menu').onclick = async () => {
   const { menu } = await chrome.storage.session.get('menu');
@@ -310,5 +330,8 @@ el('menu').onclick = async () => {
   await menuStatus();
 };
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'session' && changes.menu) void menuStatus();
+  if (area === 'session' && (changes.menu || changes.macVersion || changes.guardStatus)) {
+    void menuStatus();
+    void coverage();
+  }
 });
