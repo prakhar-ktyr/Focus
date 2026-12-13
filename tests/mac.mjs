@@ -19,6 +19,15 @@ async function expectFile(name, expected) {
   throw Error('Timed out waiting for ' + name + ' to contain ' + expected);
 }
 try {
+  const check = join(profile, 'check');
+  execFileSync('swiftc', [
+    '-parse-as-library',
+    'mac/AppPolicy.swift',
+    'tests/AppPolicyTests.swift',
+    '-o',
+    check,
+  ]);
+  execFileSync(check, { stdio: 'inherit' });
   const prepare = join(profile, 'prepare');
   execFileSync('swiftc', ['-parse-as-library', 'mac/Setup.swift', 'tests/Prepare.swift', '-o', prepare]);
   execFileSync(prepare, [resolve('dist/Focus.app'), profile]);
@@ -79,6 +88,9 @@ try {
   await expectFile(rulesFile, 'com.example.FocusFixture');
   await page.evaluate(() => chrome.runtime.sendMessage({ type: 'start', minutes: 10 }));
   await expectFile('visibility', 'hidden');
+  await page.evaluate(() => chrome.runtime.sendMessage({ type: 'hideMenu' }));
+  await wait(150);
+  assert.equal(await page.evaluate(async () => (await chrome.storage.session.get('menu')).menu), 'connected');
   console.log('macOS hid the selected fixture without quitting it.');
   await browser.close();
   browser = undefined;

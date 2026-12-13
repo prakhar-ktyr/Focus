@@ -84,6 +84,7 @@ function render() {
   );
   text('count', String(tasks.length));
   void coverage();
+  if (dialog('settings').open) void menuStatus();
   text(
     'start',
     !task
@@ -309,7 +310,7 @@ void send({ type: 'read' });
 setInterval(tick, 1000);
 
 async function menuStatus() {
-  const { menu } = await chrome.storage.session.get('menu');
+  const { menu, guardStatus } = await chrome.storage.session.get(['menu', 'guardStatus']);
   text(
     'menu',
     menu === 'connected' ? 'Disconnect Mac' : menu === 'connecting' ? 'Connecting…' : 'Connect menu bar',
@@ -317,10 +318,14 @@ async function menuStatus() {
   text(
     'menuHelp',
     menu === 'connected'
-      ? 'Connected. Disconnecting stops future app protection.'
+      ? guardStatus !== true
+        ? 'Mac protection unavailable. Update Focus.app and reconnect.'
+        : state.until
+          ? 'App protection stays on until this window ends.'
+          : 'Connected. Disconnecting stops future app protection.'
       : menu === 'unavailable'
         ? 'Open Focus.app and prepare the extension, then try again.'
-        : 'Share the current task and timer with Focus.app on this Mac.',
+        : 'Connect Focus.app to hide banned apps during protected hours, even after quitting Chrome.',
   );
   el<HTMLButtonElement>('menu').disabled = menu === 'connecting' || (menu === 'connected' && !!state?.until);
 }

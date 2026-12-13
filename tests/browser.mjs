@@ -1,11 +1,16 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile, cp } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
-const path = resolve('dist/extension');
 const profile = await mkdtemp(join(tmpdir(), 'focus-browser-'));
+// Pre-grant one test origin in the temporary build so CI needs no permission dialog.
+const path = join(profile, 'test-extension');
+await cp(resolve('dist/extension'), path, { recursive: true });
+const manifest = JSON.parse(await readFile(join(path, 'manifest.json'), 'utf8'));
+manifest.host_permissions.push('*://*.custom.example.org/*');
+await writeFile(join(path, 'manifest.json'), JSON.stringify(manifest));
 const base = 'chrome-extension://ofcanglkccdnofcfpjdflfjoheikglec/index.html';
 const errors = [];
 let browser;
@@ -53,19 +58,31 @@ async function blocked(url) {
 }
 try {
   const page = await launch();
+  const custom = await tab('https://news.custom.example.org/');
+  await custom.locator('#feed').waitFor();
+  await page.bringToFront();
+  if (process.env.FOCUS_SCREENSHOT) await page.screenshot({ path: 'docs/study.png' });
   await page.click('#bans');
+  if (process.env.FOCUS_SCREENSHOT) await page.locator('#banList').screenshot({ path: 'docs/sites.png' });
+  await page.fill('#domain', 'https://www.custom.example.org/something');
+  await page.locator('#addSite button').click();
+  await page.getByRole('checkbox', { name: 'custom.example.org' }).waitFor();
   await page.getByRole('checkbox', { name: /Facebook/ }).click();
   await page.click('#showApps');
   assert(await page.getByRole('checkbox', { name: 'Safari' }).isChecked());
+  if (process.env.FOCUS_SCREENSHOT) await page.locator('#banList').screenshot({ path: 'docs/apps.png' });
   await page.click('#saveBans');
   await page.locator('#banList').waitFor({ state: 'hidden' });
   const reddit = await tab('https://old.reddit.com/');
   await reddit.locator('#feed').waitFor();
   await page.bringToFront();
-  if (process.env.FOCUS_SCREENSHOT) await page.screenshot({ path: process.env.FOCUS_SCREENSHOT });
+
   await page.click('#start');
   await page.locator('body.locked').waitFor();
   await reddit.locator('#feed').waitFor({ state: 'hidden' });
+  await custom.locator('#feed').waitFor({ state: 'hidden' });
+  await blocked('https://custom.example.org/');
+  console.log('Custom website blocked, including an existing subdomain tab');
   await page.click('#bans');
   assert.equal(await page.locator('#saveBans').isVisible(), false);
   assert.equal(await page.getByRole('checkbox', { name: /Instagram/ }).isDisabled(), true);

@@ -9,6 +9,10 @@
   let timer: number | undefined;
   const styles = document.createElement('style');
   const cover = document.createElement('div');
+  // A browser extension reload can leave inert DOM nodes in an existing tab.
+  document.querySelectorAll('[data-focus-for-mac-overlay]').forEach((n) => n.remove());
+  cover.dataset.focusForMacOverlay = '';
+  styles.dataset.focusForMacOverlay = '';
   const shadow = cover.attachShadow({ mode: 'closed' });
   const button = document.createElement('button');
   button.textContent = 'Return to Focus →';

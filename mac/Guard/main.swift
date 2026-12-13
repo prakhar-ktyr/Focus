@@ -7,6 +7,7 @@ final class AppGuard: NSObject, NSApplicationDelegate {
     private var status: NSStatusItem?
     private var lastStatus = ""
     private var timer: Timer?
+    private var pending = false
     private let workspace = NSWorkspace.shared
     private let file = URL(fileURLWithPath: CommandLine.arguments[1])
 
@@ -16,7 +17,7 @@ final class AppGuard: NSObject, NSApplicationDelegate {
                       NSWorkspace.didLaunchApplicationNotification,
                       NSWorkspace.didWakeNotification,
                       NSWorkspace.activeSpaceDidChangeNotification] {
-            workspace.notificationCenter.addObserver(self, selector: #selector(refresh), name: event, object: nil)
+            workspace.notificationCenter.addObserver(self, selector: #selector(workspaceChanged(_:)), name: event, object: nil)
         }
         // Covers activation races, window restoration and newly synchronised settings.
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
@@ -25,7 +26,17 @@ final class AppGuard: NSObject, NSApplicationDelegate {
         refresh()
     }
 
-    @objc private func refresh() {
+    @objc private func workspaceChanged(_ notification: Notification) {
+        // Hiding one window can activate another. Coalesce notifications off the call stack.
+        guard !pending else { return }
+        pending = true
+        DispatchQueue.main.async {
+            self.pending = false
+            self.refresh()
+        }
+    }
+
+    private func refresh() {
         guard let data = try? Data(contentsOf: file),
               let rules = try? JSONDecoder().decode(AppPolicy.self, from: data),
               rules.needed else {

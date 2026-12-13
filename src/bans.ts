@@ -72,7 +72,18 @@ export const defaultBans = (): Bans => ({
   apps: [
     ...browserGroups,
     ...appGroups.filter(([name]) =>
-      ['YouTube', 'TV', 'Games', 'Chess', 'News', 'Steam', 'Discord', 'iPhone Mirroring'].includes(name),
+      [
+        'YouTube',
+        'TV',
+        'Games',
+        'Chess',
+        'News',
+        'Steam',
+        'Discord',
+        'iPhone Mirroring',
+        'VLC',
+        'IINA',
+      ].includes(name),
     ),
   ].map(([name, id]) => ({ id, name })),
 });

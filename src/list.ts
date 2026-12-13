@@ -59,6 +59,7 @@ function counts() {
 }
 function render() {
   get('choices').replaceChildren();
+  get('choices').scrollTop = 0;
   get('addSite').hidden = apps || locked;
   get('pickApp').hidden = !apps || locked;
   get('saveBans').hidden = locked;
@@ -69,7 +70,7 @@ function render() {
   get('banInfo').textContent =
     (apps
       ? 'The Mac companion hides selected apps during protection. Chrome stays available.'
-      : 'Selected domains include subdomains. Only the chosen lesson can play on a blocked YouTube.') +
+      : 'Each site includes its subdomains. Blocking YouTube still allows a chosen tutorial during study.') +
     (locked ? ' Edit after this window ends.' : '');
   const site = (parent: HTMLElement, name: string, id: string, subtitle: string) =>
     option(parent, name, subtitle, draft.sites.includes(id), (on) => {

@@ -1,42 +1,53 @@
 # Focus for Mac
 
-A local study queue and distraction blocker. Set protected hours once, or start a 10, 25 or 50 minute session. During protection, X, Reddit and YouTube feeds stay closed, even between tasks or while the timer is paused.
+A local study queue and distraction blocker. Set protected hours or start a 10, 25 or 50 minute session. Only websites and applications on your ban list are restricted. Stopping the timer or taking a break keeps the block in effect until its displayed end.
 
 ![Focus study queue showing the next task and a ten-minute timer](docs/study.png)
 
-## Start on a Mac
+## Set up
 
-Use macOS 13 or newer, the Xcode command line tools and Node.js 22 or newer. Run `npm ci` and `npm run build:mac` to create an ad hoc signed app for your Mac’s architecture.
+Use macOS 13 or newer, Xcode command line tools and Node.js 22 or newer. Run `npm ci` and `npm run build:mac` to build an ad hoc signed app for your Mac’s architecture.
 
-1. Open `dist/Focus.app`. Click **Prepare extension**. This copies the extension into your user Library and registers the app with Chrome. If you later move the app, run this step again.
-2. In Google Chrome, open `chrome://extensions`, enable **Developer mode** and click **Load unpacked**. In Focus, click **Copy folder path**. In the file picker, press Shift-Command-G and paste the path.
-3. Open **Protected hours** in the extension and click **Connect menu bar**. Enable the schedules you want, review the end time and save. Both schedules start off.
+1. Open `dist/Focus.app` and click **Prepare extension**. This copies the extension into your user Library and registers the app with Google Chrome. If you move Focus.app later, repeat this step.
+2. In Chrome, open `chrome://extensions`, enable **Developer mode** and click **Load unpacked**. In Focus, click **Copy folder path**. In the file picker, press Shift-Command-G and paste the path.
+3. Pin Focus in Chrome. Open **Ban list**, review both tabs and save your choices.
+4. Open **Protected hours** and select **Connect menu bar**. Check that the dashboard shows the number of Mac app groups. Enable the schedules you want and review the end time. Both schedules start off.
 
-Chrome starts the SwiftUI menu while the extension is connected. The icon shows the current task, remaining time and lock status. You can start ten minutes, take a break, resume or stop the timer. **Hide menu** disconnects the companion without changing the lock. Chrome owns the timers and schedule, including after a restart.
+To upgrade, rebuild, click **Prepare extension** and reload Focus in `chrome://extensions`. Review the new website permissions. Refresh old Focus tabs. Version 0.2 preserves your tasks and schedules. Connect the companion from one Chrome profile on each Mac.
 
-To update, rebuild, use **Prepare extension** again and click **Reload** in Chrome's extension manager. To uninstall, remove the extension in Chrome, the app, and the following two paths in your user Library. Removing the extension deletes the saved tasks.
+For website filtering alone, run `npm ci` and `npm run build` and load `dist/extension` directly in Chrome. The Mac app requires the setup steps above.
 
-- `~/Library/Application Support/com.prakharktyr.focus/Extension`
+## Edit the ban list
+
+| Websites | Mac apps |
+| --- | --- |
+| ![Website groups and custom domain input](docs/sites.png) | ![Browser and Mac app selections](docs/apps.png) |
+
+- **Websites** includes major social and streaming services. Paste a domain or URL to add another site. Paths are discarded and subdomains are included. Chrome requests permission for custom hosts on save. LinkedIn, WhatsApp and Telegram are optional.
+- **Mac apps** includes named browser families such as Safari, Firefox, Brave and Edge, plus entertainment apps such as TV, YouTube, games and media players. Google Chrome remains available. Use **Choose another Mac app** to add an installed app or browser by its bundle identifier.
+- **Save ban list** applies both tabs. The list stays fixed while protection is active. An empty category has no restrictions.
+
+## Study
+
+Use **Tasks** to prepare a resource and first step. **Edit next step** leaves a note for later. The menu bar shows the task, time and lock status. You can start ten minutes, take a break, resume or stop the timer.
+
+With YouTube selected, use **Add tutorial** to save a watch link to a task in advance. A task without a saved video can claim one additional video per protected window while studying. Its permission ends when the timer stops, pauses or ends. Direct links open without playlist context.
+
+## How protection works
+
+- Chrome filters website requests in the enabled profile and covers existing tabs. Enable incognito separately. Guest windows, other Chrome profiles and in-app browsers have separate access. The extension requests the default domains at install and additional domains individually when selected.
+- The Mac companion starts a local helper for active blocks and recurring schedules. It hides listed apps on activation and checks again once a second. Tabs and unsaved work stay intact. A window can briefly appear, and background activity such as audio or downloads can continue. This is a foreground restriction, not an OS launch ban.
+- The helper keeps enforcing saved rules when Chrome quits during the current Mac login. A shield icon appears while the Chrome companion is away. Reopen Chrome after a Mac restart or logout. **Disconnect Mac** is available outside protected windows. A user with control of the Mac can disable the extension or stop the helper.
+- Schedule times use the local clock and end on the same day. Chrome may briefly delay alarms after sleep. Removing or shortening a schedule cannot release a running block.
+- Tasks and URLs stay in Chrome. The companion receives the current task, next step, times and selected app identifiers. The helper stores only app identifiers, schedule, lock deadline and companion process ID. No cloud account, browsing history log or analytics.
+
+To uninstall, disconnect the Mac outside protected hours, remove the extension in Chrome, then delete the app and the two paths below. Removing the extension deletes its tasks.
+
+- `~/Library/Application Support/com.prakharktyr.focus`
 - `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.prakharktyr.focus.json`
 
-## Run just the Chrome extension
+## Tests
 
-1. Install Node.js 22 or newer. Run `npm ci` and `npm run build`.
-2. In Chrome, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and choose `dist/extension`. Leave the folder in place.
-3. Pin Focus in Chrome. Open **Protected hours** to opt in to a weekday or weekend schedule. Both are off on first use. Check the displayed end time before starting.
-4. Use **Tasks** to add a resource and first step. Start opens the resource, if provided. Use **Edit next step** to leave a note for later. Stopping the timer leaves the block intact until its displayed end.
-
-Use **Add tutorial** to save a single watch link to a task in advance. A task without a saved video can claim one additional video per protected window while studying. The video permission expires when the timer stops, pauses or ends. Clicking a different video should bring back the block. Direct links are normalised to a single video without playlist context.
-
-## Scope
-
-- Protection covers only the Chrome profile running the extension. Enable incognito access separately. Other browsers, guest profiles, native apps and disabling or removing the extension are outside its control.
-- Existing open pages use a content overlay. Fresh requests use persistent Chrome rules. Reload already-open sites once after installation or an extension update to attach the overlay.
-- Schedule times are local and start and end on the same day. Changes cannot shorten an active lock. Chrome may briefly delay alarms after sleep. No recurring protection is enabled by default.
-- Tasks, URLs, schedule, timer and completion count stay in browser storage. The optional companion receives the current task title, next step and times over Chrome native messaging. Focus uses host permissions only for the named sites. No analytics or cloud service.
-
-## Development
-
-- `npm test` builds the extension and runs the policy tests.
-- `npx playwright install chromium` once, then `npm run test:browser`. This uses a temporary Chromium profile with simulated sites and exercises the installed Manifest V3 extension. It does not test live player changes or your personal browser.
-- `npm run test:mac` builds the app, prepares the extension in a temporary directory and checks the Chrome and Swift handshake. A menu icon may appear briefly.
+- `npm test` builds TypeScript and checks the policy, migration and list selection.
+- Run `npx playwright install chromium` once, then `npm run test:browser`. It loads a disposable extension copy with one pre-granted test host, simulates websites and checks navigation, custom and excluded domains, open tabs, breaks, restarts and expiry.
+- `npm run test:mac` builds the app, prepares the extension in a temporary profile and tests native messaging, app matching and hiding a disposable test app across Chrome exit. A menu icon may appear briefly.
