@@ -1,0 +1,121 @@
+import { chromium } from 'playwright';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+
+const path = resolve('dist/extension');
+const profile = await mkdtemp(join(tmpdir(), 'focus-browser-'));
+const base = 'chrome-extension://ofcanglkccdnofcfpjdflfjoheikglec/index.html';
+const errors = [];
+let browser;
+async function launch() {
+  browser = await chromium.launchPersistentContext(profile, {
+    channel: 'chromium',
+    headless: true,
+    viewport: { width: 1250, height: 810 },
+    args: [
+      '--no-proxy-server',
+      '--host-resolver-rules=MAP * ~NOTFOUND',
+      '--disable-extensions-except=' + path,
+      '--load-extension=' + path,
+    ],
+  });
+  browser.setDefaultTimeout(5000);
+  browser.on('weberror', (error) => errors.push(error.error().message));
+  // No live account or requests to any site. DNR runs before these responses.
+  await browser.route(/^https?:/, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><html><body><div id="feed">Fixture</div><div id="related">Related videos</div><video controls></video></body></html>',
+    }),
+  );
+  const page = await browser.newPage();
+  await page.goto(base);
+  await page.locator('#start').waitFor();
+  return page;
+}
+async function tab(url) {
+  const page = await browser.newPage();
+  await page.goto(url);
+  return page;
+}
+async function blocked(url) {
+  const page = await tab(url);
+  await page.waitForURL(base + '#blocked');
+  await page.locator('body.locked').waitFor();
+  await page.close();
+}
+try {
+  const page = await launch();
+  const reddit = await tab('https://old.reddit.com/');
+  await reddit.locator('#feed').waitFor();
+  await page.bringToFront();
+  if (process.env.FOCUS_SCREENSHOT) await page.screenshot({ path: process.env.FOCUS_SCREENSHOT });
+  await page.click('#start');
+  await page.locator('body.locked').waitFor();
+  await reddit.locator('#feed').waitFor({ state: 'hidden' });
+  console.log('Existing tab covered');
+  for (const url of [
+    'https://x.com/home',
+    'https://twitter.com/',
+    'https://www.reddit.com/',
+    'https://youtube.com/',
+    'https://www.youtube.com/shorts/dQw4w9WgXcQ',
+  ])
+    await blocked(url);
+  const other = await tab('https://example.org/');
+  await other.locator('#feed').waitFor();
+  console.log('Blocked direct navigation and preserved unrelated sites');
+  await page.click('#video');
+  await page.fill('#link', 'https://youtu.be/dQw4w9WgXcQ?list=abc');
+  const opened = browser.waitForEvent('page');
+  await page.click('#saveLink');
+  const tutorial = await opened;
+  // A chrome.tabs.create navigation can precede Playwright interception.
+  // DNS is disabled. Repeat the canonical request against the fixture.
+  await tutorial
+    .waitForURL('https://www.youtube.com/watch?v=dQw4w9WgXcQ', { waitUntil: 'commit' })
+    .catch(() => {});
+  assert.equal(
+    await browser
+      .serviceWorkers()[0]
+      .evaluate(async () => (await chrome.storage.session.get('resource')).resource.url),
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+  );
+  await tutorial.goto('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+  await tutorial.locator('video').waitFor();
+  assert.equal(tutorial.url(), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+  await tutorial.locator('#related').waitFor({ state: 'hidden' });
+  await tutorial.evaluate(() => history.pushState({}, '', '/shorts/dQw4w9WgXcQ'));
+  await tutorial.locator('video').waitFor({ state: 'hidden' });
+  await tutorial.evaluate(() => history.back());
+  await tutorial.locator('video').waitFor();
+  await page.click('#break');
+  await tutorial.locator('video').waitFor({ state: 'hidden' });
+  await blocked('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+  await page.click('#start');
+  await tutorial.locator('video').waitFor();
+  await page.click('#stop');
+  await blocked('https://m.reddit.com/');
+  console.log('Exact video, SPA navigation, break, resume and early stop passed');
+  await browser.close();
+  const restarted = await launch();
+  await blocked('https://x.com/');
+  console.log('Restart preserved active protection');
+  const worker = browser.serviceWorkers()[0];
+  await worker.evaluate(async () => {
+    const { state } = await chrome.storage.local.get('state');
+    state.until = Date.now() - 1;
+    await chrome.storage.local.set({ state });
+  });
+  await restarted.reload();
+  await restarted.locator('#start').waitFor();
+  const free = await tab('https://www.reddit.com/');
+  await free.locator('#feed').waitFor();
+  console.log('Expiry released the feed');
+  assert.deepEqual(errors, []);
+} finally {
+  await browser?.close();
+  await rm(profile, { recursive: true, force: true });
+}

@@ -26,25 +26,48 @@ export const initial = (): State => ({
     weekends: { enabled: false, start: '06:00', end: '16:00' },
   },
   tasks: [
-    { id: 'two-sum', title: 'Two Sum in TypeScript', url: 'https://leetcode.com/problems/two-sum/',
-      note: 'Start with two loops. Which pair in [2, 7, 11, 15] adds up to 9?' },
-    { id: 'event-loop', title: 'Trace the JavaScript event loop',
+    {
+      id: 'two-sum',
+      title: 'Two Sum in TypeScript',
+      url: 'https://leetcode.com/problems/two-sum/',
+      note: 'Start with two loops. Which pair in [2, 7, 11, 15] adds up to 9?',
+    },
+    {
+      id: 'event-loop',
+      title: 'Trace the JavaScript event loop',
       url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Event_loop',
-      note: 'Predict the order of a log, a resolved promise and a timer. Run it to check.' },
-    { id: 'story', title: 'Rehearse a project story', url: '',
-      note: 'Write three bullets about a problem, your decision and its result. Tell the story in two minutes.' },
+      note: 'Predict the order of a log, a resolved promise and a timer. Run it to check.',
+    },
+    {
+      id: 'story',
+      title: 'Rehearse a project story',
+      url: '',
+      note: 'Write three bullets about a problem, your decision and its result. Tell the story in two minutes.',
+    },
   ],
   until: 0,
   completed: 0,
 });
 
-export const domains = ['x.com', 'twitter.com', 'reddit.com', 'redd.it', 'youtube.com', 'youtu.be', 'youtube-nocookie.com'];
+export const domains = [
+  'x.com',
+  'twitter.com',
+  'reddit.com',
+  'redd.it',
+  'youtube.com',
+  'youtu.be',
+  'youtube-nocookie.com',
+];
 
 export function videoID(link: string): string {
   const url = new URL(link.trim());
   const host = url.hostname.replace(/^(www|m)\./, '');
-  const id = host === 'youtu.be' ? url.pathname.slice(1)
-    : host === 'youtube.com' && url.pathname === '/watch' ? url.searchParams.get('v') : null;
+  const id =
+    host === 'youtu.be'
+      ? url.pathname.slice(1)
+      : host === 'youtube.com' && url.pathname === '/watch'
+        ? url.searchParams.get('v')
+        : null;
   if (!id || !/^[\w-]{11}$/.test(id) || !['http:', 'https:'].includes(url.protocol))
     throw Error('Paste a YouTube watch or youtu.be link to one video.');
   return id;
@@ -88,8 +111,7 @@ export function endOfLock(s: State, now: number, proposedEnd = 0): number {
   const date = new Date(now);
   for (let i = 0; i < 2; i++) {
     const window = hoursFor(s.schedule, date);
-    if (window && window.start <= Math.max(end, now) && window.end > now)
-      end = Math.max(end, window.end);
+    if (window && window.start <= Math.max(end, now) && window.end > now) end = Math.max(end, window.end);
     date.setDate(date.getDate() + 1);
   }
   return end > now ? end : 0;
@@ -116,14 +138,16 @@ export function update(current: State, action: Action, now: number): State {
   advance(s, now);
   const task = s.tasks[0];
   switch (action.type) {
-    case 'read': break;
+    case 'read':
+      break;
     case 'schedule':
       validateHours(action.schedule.weekdays);
       validateHours(action.schedule.weekends);
       s.schedule = action.schedule;
       break;
     case 'start':
-      if (!task || s.session || ![10, 25, 50].includes(action.minutes)) throw Error('Choose a task and a session length.');
+      if (!task || s.session || ![10, 25, 50].includes(action.minutes))
+        throw Error('Choose a task and a session length.');
       s.session = { started: now, ends: now + action.minutes * 60000 };
       s.until = endOfLock(s, now, s.session.ends);
       break;
@@ -147,7 +171,7 @@ export function update(current: State, action: Action, now: number): State {
       break;
     case 'select':
     case 'delete': {
-      const index = s.tasks.findIndex(t => t.id === action.id);
+      const index = s.tasks.findIndex((t) => t.id === action.id);
       if (index < 0) throw Error('That task is no longer in the queue.');
       if (index === 0) delete s.session;
       const [selected] = s.tasks.splice(index, 1);
@@ -160,12 +184,13 @@ export function update(current: State, action: Action, now: number): State {
     case 'add': {
       const title = action.title.trim();
       const url = action.url.trim();
-      if (!title || title.length > 100 || action.note.length > 280) throw Error('Enter a short task title and next step.');
+      if (!title || title.length > 100 || action.note.length > 280)
+        throw Error('Enter a short task title and next step.');
       if (url) {
         const parsed = new URL(url);
         if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password)
           throw Error('Use a web address without sign-in information.');
-        if (domains.some(domain => parsed.hostname === domain || parsed.hostname.endsWith('.' + domain)))
+        if (domains.some((domain) => parsed.hostname === domain || parsed.hostname.endsWith('.' + domain)))
           throw Error('Use a study resource here. Attach a YouTube video separately.');
       }
       s.tasks.push({ id: crypto.randomUUID(), title, url, note: action.note.trim() });
@@ -190,7 +215,8 @@ export function update(current: State, action: Action, now: number): State {
       if (s.until) throw Error('Saved lessons stay fixed during protected hours.');
       if (task) delete task.video;
       break;
-    default: throw Error('Unknown action.');
+    default:
+      throw Error('Unknown action.');
   }
   advance(s, now);
   return s;

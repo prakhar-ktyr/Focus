@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Focus</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="ui.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand"><span class="mark"></span>Focus</div>
+      <nav>
+        <button class="plain" id="queue">Tasks <span id="count"></span></button>
+        <button class="outline" id="hours">Protected hours</button>
+      </nav>
+    </header>
+    <main hidden>
+      <section class="card">
+        <div class="status" role="status">
+          <span id="status"></span><span id="coverage">This Chrome profile</span>
+        </div>
+        <div class="content">
+          <div class="copy">
+            <div class="kicker" id="label"></div>
+            <h1 id="title"></h1>
+            <p id="note"></p>
+            <button class="text" id="edit">Edit next step</button>
+          </div>
+          <div id="dial" aria-hidden="true">
+            <div><strong id="clock"></strong><span id="clockLabel"></span></div>
+          </div>
+        </div>
+        <div class="controls">
+          <div class="segments" id="durations" role="group" aria-label="Study duration">
+            <button data-time="10" aria-pressed="true">10 min</button>
+            <button data-time="25" aria-pressed="false">25 min</button>
+            <button data-time="50" aria-pressed="false">50 min</button>
+          </div>
+          <div class="row" id="active">
+            <button id="break" class="outline">Take a break</button>
+            <button id="stop" class="plain">Stop timer</button>
+          </div>
+          <button id="start" class="primary"></button>
+        </div>
+        <p id="promise"></p>
+        <div class="tools">
+          <button class="text" id="video">
+            <span aria-hidden="true">▷</span> <span id="videoLabel"></span>
+          </button>
+          <button class="text" id="resource">Open task ↗</button>
+          <button class="text" id="done">Mark done ✓</button>
+        </div>
+      </section>
+      <footer><span id="summary"></span><span id="complete"></span></footer>
+    </main>
+    <p id="error" role="alert" hidden></p>
+    <dialog id="settings">
+      <form id="schedule">
+        <div class="heading">
+          <h2>Protected hours</h2>
+          <button type="button" class="close" aria-label="Close">×</button>
+        </div>
+        <p>
+          Block X, Reddit and YouTube feeds automatically, even when no timer is running. Times follow your
+          Mac’s local clock.
+        </p>
+        <div class="times">
+          <label><input type="checkbox" id="weekdays" /> Weekdays</label>
+          <input aria-label="Weekday start" id="weekdaysStart" type="time" required /> to
+          <input aria-label="Weekday end" id="weekdaysEnd" type="time" required />
+        </div>
+        <div class="times">
+          <label><input type="checkbox" id="weekends" /> Weekends</label>
+          <input aria-label="Weekend start" id="weekendsStart" type="time" required /> to
+          <input aria-label="Weekend end" id="weekendsEnd" type="time" required />
+        </div>
+        <p id="effect"></p>
+        <button class="primary">Save hours</button>
+      </form>
+      <section class="connection">
+        <h3>Browser coverage</h3>
+        <p id="profiles"></p>
+      </section>
+    </dialog>
+    <dialog id="tasks">
+      <div class="heading">
+        <h2>Study queue</h2>
+        <button class="close" aria-label="Close">×</button>
+      </div>
+      <div id="list"></div>
+      <form id="add">
+        <h3>Add a task</h3>
+        <label
+          >Title<input required maxlength="100" name="title" placeholder="Solve a sliding window problem"
+        /></label>
+        <label>Next step<input maxlength="280" name="note" placeholder="Start with a small example" /></label>
+        <label>Resource link (optional)<input type="url" name="url" placeholder="https://…" /></label>
+        <button class="primary">Add to queue</button>
+      </form>
+    </dialog>
+    <dialog id="notes">
+      <form id="update">
+        <div class="heading">
+          <h2>Where to pick up</h2>
+          <button type="button" class="close" aria-label="Close">×</button>
+        </div>
+        <label
+          >Next step<textarea
+            maxlength="280"
+            id="next"
+            rows="3"
+            placeholder="Leave a small step for next time"
+          ></textarea>
+        </label>
+        <button class="primary">Save next step</button>
+      </form>
+    </dialog>
+    <dialog id="videos">
+      <form id="attach">
+        <div class="heading">
+          <h2>Study tutorial</h2>
+          <button type="button" class="close" aria-label="Close">×</button>
+        </div>
+        <p id="videoInfo"></p>
+        <div class="row">
+          <button id="watch" type="button" class="primary">Open lesson ↗</button>
+          <button id="detach" type="button" class="plain">Remove lesson</button>
+        </div>
+        <div id="linkEntry">
+          <label
+            >Exact YouTube link<input
+              id="link"
+              required
+              type="url"
+              placeholder="https://www.youtube.com/watch?v=…"
+          /></label>
+          <button id="saveLink" class="outline">Save lesson</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

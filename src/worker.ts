@@ -1,0 +1,130 @@
+import {
+  domains,
+  initial,
+  nextStart,
+  permittedVideo,
+  update,
+  watchURL,
+  type Action,
+  type State,
+} from './policy.js';
+
+const dnr = chrome.declarativeNetRequest;
+const base = chrome.runtime.getURL('index.html');
+const read = { type: 'read' } as const;
+
+function rules(state: State): chrome.declarativeNetRequest.Rule[] {
+  if (!state.until) return [];
+  const type = dnr.RuleActionType;
+  const resource = dnr.ResourceType;
+  const result: chrome.declarativeNetRequest.Rule[] = [
+    {
+      id: 1,
+      priority: 1,
+      condition: { requestDomains: domains, resourceTypes: [resource.MAIN_FRAME] },
+      action: { type: type.REDIRECT, redirect: { extensionPath: '/blocked.html' } },
+    },
+    {
+      id: 2,
+      priority: 1,
+      condition: { requestDomains: domains, resourceTypes: [resource.SUB_FRAME] },
+      action: { type: type.BLOCK },
+    },
+  ];
+  const video = permittedVideo(state);
+  if (video)
+    result.push({
+      id: 3,
+      priority: 2,
+      action: { type: type.ALLOW },
+      condition: {
+        regexFilter: '^https://www[.]youtube[.]com/watch[?]v=' + video + '$',
+        isUrlFilterCaseSensitive: true,
+        resourceTypes: [resource.MAIN_FRAME],
+      },
+    });
+  return result;
+}
+
+function guardState(state: State) {
+  const video = permittedVideo(state);
+  return { until: state.until, lesson: video ? watchURL(video) : '', ends: state.session?.ends };
+}
+
+let lastGuard = '';
+let nextAlarm: number | undefined;
+
+async function enforce(state: State, now: number) {
+  const guard = guardState(state);
+  const key = JSON.stringify(guard);
+  if (key !== lastGuard) {
+    await dnr.updateDynamicRules({ removeRuleIds: [1, 2, 3], addRules: rules(state) });
+    await chrome.action.setBadgeText({ text: state.until ? 'ON' : '' });
+    await chrome.action.setBadgeBackgroundColor({ color: '#17624b' });
+    await chrome.storage.session.set({ guard });
+    lastGuard = key;
+  }
+  const boundary = [state.until, state.session?.ends, nextStart(state.schedule, now)]
+    .filter((n): n is number => !!n && n > now)
+    .sort((a, b) => a - b)[0];
+  if (boundary !== nextAlarm) {
+    if (boundary) await chrome.alarms.create('boundary', { when: boundary });
+    else await chrome.alarms.clear('boundary');
+    nextAlarm = boundary;
+  }
+}
+
+// Serialise all UI actions, tab checks and wake events, including the disk write.
+let queue: Promise<unknown> = Promise.resolve();
+function dispatch(action: Action): Promise<State> {
+  const run = queue.then(async () => {
+    const { state: saved } = await chrome.storage.local.get('state');
+    const now = Date.now();
+    const state = update((saved as State | undefined) ?? initial(), action, now);
+    if (JSON.stringify(saved) !== JSON.stringify(state)) await chrome.storage.local.set({ state });
+    await enforce(state, now);
+    return state;
+  });
+  queue = run.catch(() => {});
+  return run;
+}
+
+async function dashboard() {
+  const tabs = await chrome.tabs.query({ url: base + '*' });
+  const existing = tabs.find((t) => t.url === base);
+  if (!existing) return chrome.tabs.create({ url: base });
+  await chrome.tabs.update(existing.id!, { active: true });
+  await chrome.windows.update(existing.windowId, { focused: true });
+}
+
+chrome.action.onClicked.addListener(() => void dashboard());
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  if (reason === 'install') await dashboard();
+});
+chrome.alarms.onAlarm.addListener(() => void dispatch(read));
+chrome.runtime.onStartup.addListener(() => void dispatch(read));
+chrome.runtime.onMessage.addListener((action: Action | { type: 'guard' | 'dashboard' }, sender, reply) => {
+  if (sender.id !== chrome.runtime.id) return;
+  if (action.type === 'guard') {
+    dispatch(read)
+      .then((s) => reply(guardState(s)))
+      .catch(() => reply(null));
+  } else if (action.type === 'dashboard') {
+    void dashboard();
+    return;
+  } else if (sender.url?.split('#')[0] === base) {
+    dispatch(action as Action)
+      .then((state) => reply({ state }))
+      .catch((error) => reply({ error: error.message }));
+  } else return;
+  return true;
+});
+
+async function boot() {
+  await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+  await chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_AND_UNTRUSTED_CONTEXTS' });
+  if (!(await chrome.alarms.get('reconcile')))
+    await chrome.alarms.create('reconcile', { periodInMinutes: 1 });
+  await dispatch(read);
+}
+void boot();

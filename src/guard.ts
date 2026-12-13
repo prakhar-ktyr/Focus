@@ -1,0 +1,105 @@
+// Runs only on the seven restricted domains. Do not read page text or send URLs.
+(() => {
+  type Guard = { until: number; lesson: string; ends?: number };
+  let state: Guard | undefined;
+  let mode = '';
+  let timer: number | undefined;
+  const styles = document.createElement('style');
+  const cover = document.createElement('div');
+  const shadow = cover.attachShadow({ mode: 'closed' });
+  const button = document.createElement('button');
+  button.textContent = 'Return to Focus →';
+  button.style.cssText =
+    'background:#165e47;color:white;border:none;border-radius:12px;font:500 16px system-ui;padding:14px 22px;cursor:pointer';
+  button.onclick = (event) => {
+    if (event.isTrusted) chrome.runtime.sendMessage({ type: 'dashboard' }).catch(() => {});
+  };
+  const text = document.createElement('p');
+  text.style.cssText = 'font:500 20px system-ui;color:#19372e;margin:0 0 20px';
+  const box = document.createElement('div');
+  box.append(text, button);
+  shadow.append(box);
+  cover.style.cssText =
+    'all:initial!important;display:grid!important;place-items:center!important;position:fixed!important;inset:0!important;z-index:2147483647!important;background:#f6f6ef!important;text-align:center!important';
+  const studyCSS = `
+    ytd-masthead, #masthead-container, #secondary, #comments, ytd-comments,
+    ytd-watch-next-secondary-results-renderer, ytd-reel-shelf-renderer,
+    #related, #chat, #playlist, ytd-mini-guide-renderer, #guide, #meta, #below,
+    .ytp-endscreen-content, .ytp-ce-element, .ytp-cards-button, .ytp-next-button,
+    .ytp-prev-button, .ytp-autonav-toggle-button-container, .ytp-pause-overlay,
+    .ytp-suggestion-set, .ytp-autonav-endscreen-countdown-container, .ytp-modern-videowall-still
+    { display:none!important }
+    ytd-watch-flexy #primary { margin:0 auto!important; max-width:1100px!important }
+  `;
+
+  function render() {
+    const now = Date.now();
+    const allowed =
+      state?.lesson && location.href === state.lesson && (state.ends ?? 0) > now && window === top;
+    const next = !state || state.until <= now ? 'free' : allowed ? 'lesson' : 'blocked';
+    if (next !== mode) {
+      mode = next;
+      cover.remove();
+      styles.remove();
+      if (mode !== 'free') {
+        styles.textContent =
+          mode === 'lesson' ? studyCSS : 'html { overflow:hidden!important } body { display:none!important }';
+        document.documentElement.append(styles);
+      }
+      if (mode === 'blocked') {
+        document.documentElement.append(cover);
+        document.querySelectorAll('audio,video').forEach((m) => (m as HTMLMediaElement).pause());
+      }
+    }
+    if (mode === 'blocked' && state) {
+      text.textContent =
+        'Feeds are off until ' +
+        new Date(state.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    }
+  }
+
+  function sync(next: Guard | null) {
+    if (!next) return;
+    state = next;
+    render();
+    window.clearTimeout(timer);
+    const boundary = Math.min(...[next.ends, next.until].filter((n): n is number => !!n && n > Date.now()));
+    if (Number.isFinite(boundary)) timer = window.setTimeout(refresh, boundary - Date.now() + 10);
+  }
+  function refresh() {
+    if (!chrome.runtime?.id) return;
+    chrome.runtime
+      .sendMessage({ type: 'guard' })
+      .then(sync)
+      .catch(() => render());
+  }
+  document.addEventListener(
+    'play',
+    (e) => {
+      render();
+      if (mode === 'blocked' && e.target instanceof HTMLMediaElement) e.target.pause();
+    },
+    true,
+  );
+  document.addEventListener(
+    'ended',
+    (e) => {
+      if (mode !== 'lesson' || !(e.target instanceof HTMLVideoElement) || e.target.closest('.ad-showing'))
+        return;
+      e.stopImmediatePropagation();
+      chrome.runtime.sendMessage({ type: 'dashboard' }).catch(() => {});
+    },
+    true,
+  );
+  // YouTube is a single-page app. Check navigation even without a network request.
+  window.addEventListener('pageshow', refresh);
+  window.addEventListener('popstate', render);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refresh();
+  });
+  (window as Window & { navigation?: EventTarget }).navigation?.addEventListener('navigatesuccess', render);
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'session' && changes.guard) sync(changes.guard.newValue as Guard);
+  });
+  refresh();
+})();
