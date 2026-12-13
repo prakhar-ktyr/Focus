@@ -65,6 +65,11 @@ export const appGroups = [
 ];
 export type AppEntry = { id: string; name: string };
 export type Bans = { sites: string[]; apps: AppEntry[] };
+
+export function hasBanLists(value: Partial<Bans> | null | undefined): value is Bans {
+  return Array.isArray(value?.sites) && Array.isArray(value?.apps);
+}
+
 export const defaultBans = (): Bans => ({
   sites: siteGroups
     .filter(([, d]) => !['linkedin.com', 'whatsapp.com', 'web.telegram.org'].includes(d))

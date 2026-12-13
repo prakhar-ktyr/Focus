@@ -10,12 +10,21 @@
   <body>
     <header>
       <div class="brand"><span class="mark"></span>Focus</div>
-      <nav>
+      <nav hidden>
         <button class="plain" id="queue">Tasks <span id="count"></span></button>
         <button class="plain" id="bans">Ban list</button>
         <button class="outline" id="hours">Protected hours</button>
       </nav>
     </header>
+    <section class="card" id="upgrade" role="status" hidden>
+      <h2>Finish updating Focus</h2>
+      <p>
+        Chrome is still running an older version of Focus. Reload the extension to use your ban list. Your
+        tasks and schedule will stay saved.
+      </p>
+      <button class="primary" id="reloadFocus">Reload Focus</button>
+      <p>If Chrome asks, review the new permissions in <strong>chrome://extensions</strong>.</p>
+    </section>
     <main hidden>
       <section class="card">
         <div class="status" role="status">

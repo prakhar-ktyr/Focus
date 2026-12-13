@@ -1,4 +1,5 @@
 import { initBanList } from './list.js';
+import { hasBanLists } from './bans.js';
 import { openResource } from './resource.js';
 import { endOfLock, lesson, nextStart, watchURL, type Action, type Hours, type State } from './policy.js';
 
@@ -23,13 +24,23 @@ function error(message: string) {
 }
 
 async function send(action: Action): Promise<boolean> {
-  if (busy) return false;
+  if (busy || !el('upgrade').hidden) return false;
   busy = true;
   if (action.type !== 'read') visible('error', false);
   try {
     const result = await chrome.runtime.sendMessage(action);
-    if (!result.state) throw Error(result.error || 'Focus could not apply this change.');
+    if (!result?.state) throw Error(result?.error || 'Focus could not apply this change.');
+    // Unpacked files can change while Chrome is still running the previous
+    // service worker. Only that worker can confirm which bans it enforces.
+    if (!hasBanLists(result.state.bans)) {
+      document.querySelector<HTMLDialogElement>('dialog[open]')?.close();
+      document.querySelector('nav')!.hidden = true;
+      document.querySelector('main')!.hidden = true;
+      visible('upgrade', true);
+      return false;
+    }
     state = result.state;
+    document.querySelector('nav')!.hidden = false;
     render();
     return true;
   } catch (e) {
@@ -40,8 +51,17 @@ async function send(action: Action): Promise<boolean> {
   }
 }
 
+el('reloadFocus').onclick = async () => {
+  try {
+    await chrome.storage.local.set({ reopenAfterUpdate: Date.now() + 60_000 });
+    chrome.runtime.reload();
+  } catch {
+    error('Open chrome://extensions and click Reload on Focus for Mac.');
+  }
+};
+
 function tick() {
-  if (!state) return;
+  if (!state || !el('upgrade').hidden) return;
   const session = state.session;
   const now = Date.now();
   // Keep the projected end time accurate even if the page was left open.

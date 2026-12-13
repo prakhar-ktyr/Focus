@@ -76,3 +76,21 @@ test('migration preserves existing tasks and locking prevents list changes', () 
   assert.throws(() => update(stopped, action, 5000));
   assert.deepEqual(update(stopped, action, active.until).bans, action.bans);
 });
+
+test('partial ban lists retain existing choices, empty categories and active locks', () => {
+  const saved = update(initial(), { type: 'start', minutes: 25 }, 1_000);
+  const defaults = defaultBans();
+  for (const [bans, expected] of [
+    [null, defaults],
+    [{ sites: ['example.org'] }, { sites: ['example.org'], apps: defaults.apps }],
+    [{ apps: [] }, { sites: defaults.sites, apps: [] }],
+    [
+      { sites: [], apps: [] },
+      { sites: [], apps: [] },
+    ],
+  ]) {
+    const next = update({ ...saved, bans }, { type: 'read' }, 2_000);
+    assert.deepEqual(next, { ...saved, bans: expected });
+    assert.deepEqual(update(next, { type: 'read' }, 3_000), next);
+  }
+});

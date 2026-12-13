@@ -1,4 +1,4 @@
-import { defaultBans, domains, includesSite, validateBans, type Bans } from './bans.js';
+import { defaultBans, domains, hasBanLists, includesSite, validateBans, type Bans } from './bans.js';
 export type Hours = { enabled: boolean; start: string; end: string };
 export type Schedule = { weekdays: Hours; weekends: Hours };
 export type Task = { id: string; title: string; note: string; url: string; video?: string };
@@ -127,9 +127,24 @@ function validateHours(h: Hours) {
     throw Error('Choose a start and a later end on the same day.');
 }
 
-export function update(current: State, action: Action, now: number): State {
-  const s = structuredClone(current);
-  s.bans ??= defaultBans(); // v0.1 profiles
+// Older profiles have no ban list. Preserve any category already saved, including [].
+export type StoredState = Omit<State, 'bans'> & { bans?: Partial<Bans> | null };
+
+function migrate(current: StoredState): State {
+  const { bans, ...rest } = structuredClone(current);
+  if (hasBanLists(bans)) return { ...rest, bans };
+  const defaults = defaultBans();
+  return {
+    ...rest,
+    bans: {
+      sites: Array.isArray(bans?.sites) ? bans.sites : defaults.sites,
+      apps: Array.isArray(bans?.apps) ? bans.apps : defaults.apps,
+    },
+  };
+}
+
+export function update(current: StoredState, action: Action, now: number): State {
+  const s = migrate(current);
   advance(s, now);
   const task = s.tasks[0];
   switch (action.type) {

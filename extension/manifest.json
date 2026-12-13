@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Focus for Mac",
   "description": "Block distracting feeds, work on one task and watch only the lesson you chose.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "minimum_chrome_version": "120",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArMK+5Cd8/ltcRe3kA5d9WS+VS8S0304MojwQou+cNW8DjeRKnrzCUWlsV67PjT4MkndeHLIpj86JZG52cIo2AJZriWIk3CNi6wMg9F8FaVfaPXIX8mbVX9GgHje2Ye2wqDCp9niKGiBGfeo2W8L/s8j1uNz9sOgpuKKf/4F6JHQoJNeTNbftAZ8Gy/wUZfKhZFjcoWFMKyj3cKy4R/TUl4tNEE195GAty5P9pcYq2V8Puajq9KQYP6s7Mg5hS9nhlaEe9Shct4NuUWGka+9iAwyfIgNbVZrTRF+lA+S1DR9fHAFoGG18Scw8p+z3MU571tYuw8OLw/5UXCsEgUATKQIDAQAB",
   "icons": {

@@ -1,7 +1,16 @@
 import { domains, matches, optionalDomains } from './bans.js';
 import { pickApp, notifyMenu, connectMenu, hideMenu } from './menu.js';
 import { openResource } from './resource.js';
-import { initial, nextStart, permittedVideo, update, watchURL, type Action, type State } from './policy.js';
+import {
+  initial,
+  nextStart,
+  permittedVideo,
+  update,
+  watchURL,
+  type Action,
+  type State,
+  type StoredState,
+} from './policy.js';
 
 const dnr = chrome.declarativeNetRequest;
 const base = chrome.runtime.getURL('index.html');
@@ -110,7 +119,7 @@ function dispatch(action: Action): Promise<State> {
   const run = queue.then(async () => {
     const { state: saved } = await chrome.storage.local.get('state');
     const now = Date.now();
-    const state = update((saved as State | undefined) ?? initial(), action, now);
+    const state = update((saved as StoredState | undefined) ?? initial(), action, now);
     if (action.type === 'bans') {
       const origins = matches(optionalDomains(state.bans));
       if (origins.length && !(await chrome.permissions.contains({ origins })))
@@ -136,7 +145,11 @@ async function dashboard() {
 
 chrome.action.onClicked.addListener(() => void dashboard());
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
-  if (reason === 'install') await dashboard();
+  const { reopenAfterUpdate } = await chrome.storage.local.get('reopenAfterUpdate');
+  if (reopenAfterUpdate) await chrome.storage.local.remove('reopenAfterUpdate');
+  if (reason === 'install' || (typeof reopenAfterUpdate === 'number' && reopenAfterUpdate > Date.now())) {
+    await dashboard();
+  }
 });
 chrome.alarms.onAlarm.addListener(() => void dispatch(read));
 chrome.runtime.onStartup.addListener(() => void dispatch(read));

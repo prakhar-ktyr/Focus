@@ -13,7 +13,9 @@ Use macOS 13 or newer, Xcode command line tools and Node.js 22 or newer. Run `np
 3. Pin Focus in Chrome. Open **Ban list**, review both tabs and save your choices.
 4. Open **Protected hours** and select **Connect menu bar**. Check that the dashboard shows the number of Mac app groups. Enable the schedules you want and review the end time. Both schedules start off.
 
-To upgrade, rebuild, click **Prepare extension** and reload Focus in `chrome://extensions`. Review the new website permissions. Refresh old Focus tabs. Version 0.2 preserves your tasks and schedules. Connect the companion from one Chrome profile on each Mac.
+To upgrade, rebuild, click **Prepare extension** and click the circular **Reload** arrow on the Focus for Mac card in `chrome://extensions`. Review any new website permissions and reopen Focus. Connect the companion from one Chrome profile on each Mac.
+
+If the dashboard says **Finish updating Focus**, Chrome is still running an older version in the background. Click **Reload Focus** to finish the upgrade. Reloading keeps your tasks, schedules and active block. Removing the extension deletes your saved data.
 
 For website filtering alone, run `npm ci` and `npm run build` and load `dist/extension` directly in Chrome. The Mac app requires the setup steps above.
 
@@ -49,5 +51,5 @@ To uninstall, disconnect the Mac outside protected hours, remove the extension i
 ## Tests
 
 - `npm test` builds TypeScript and checks the policy, migration and list selection.
-- Run `npx playwright install chromium` once, then `npm run test:browser`. It loads a disposable extension copy with one pre-granted test host, simulates websites and checks navigation, custom and excluded domains, open tabs, breaks, restarts and expiry.
+- Run `npx playwright install chromium` once, then `npm run test:browser`. It tests upgrading while an old background worker is running. A separate disposable extension copy with one pre-granted test host checks navigation, custom and excluded domains, open tabs, breaks, restarts and expiry.
 - `npm run test:mac` builds the app, prepares the extension in a temporary profile and tests native messaging, app matching and hiding a disposable test app across Chrome exit. A menu icon may appear briefly.
