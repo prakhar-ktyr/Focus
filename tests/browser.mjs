@@ -168,6 +168,13 @@ try {
   await page.fill('#newTasks', 'Review notes');
   await page.locator('#newTasks').press('Enter');
   await task('Review notes').waitFor();
+  // A new task cannot bring a new video into a protected window.
+  const lateVideo = 'More videos https://youtu.be/EerdGm-ehJQ';
+  await page.fill('#newTasks', lateVideo);
+  await page.locator('#newTasks').press('Enter');
+  await page.locator('#error').filter({ hasText: 'after this protected window ends' }).waitFor();
+  assert.equal(await page.inputValue('#newTasks'), lateVideo);
+  await page.fill('#newTasks', '');
   await task('Rehearse a project story').click();
   await page.locator('#start').filter({ hasText: 'Mark done ✓' }).waitFor();
   const target = await page.locator('#start').boundingBox();
@@ -201,10 +208,14 @@ try {
   const free = await tab('https://www.reddit.com/');
   await free.locator('#feed').waitFor();
   console.log('Expiry released the feed');
-  await restarted.fill('#newTasks', 'Read about queues https://example.org/queues\n- Sketch a stack');
-  assert.equal(await restarted.locator('#addTasks').innerText(), 'Add 2 tasks');
+  const lessonURL = 'https://www.youtube.com/watch?v=EerdGm-ehJQ';
+  await restarted.fill(
+    '#newTasks',
+    'Read about queues https://example.org/queues\n- Sketch a stack\n- Learn JavaScript ' + lessonURL,
+  );
+  assert.equal(await restarted.locator('#addTasks').innerText(), 'Add 3 tasks');
   await restarted.locator('#newTasks').press('Enter');
-  await restarted.locator('#count').filter({ hasText: '5' }).waitFor();
+  await restarted.locator('#count').filter({ hasText: '6' }).waitFor();
   assert.equal(await restarted.inputValue('#newTasks'), '');
   await restarted
     .locator('#list')
@@ -218,6 +229,37 @@ try {
   await restarted.reload();
   await restarted.locator('#note').filter({ hasText: 'Implement enqueue' }).waitFor();
   assert.equal(await restarted.locator('#start').innerText(), 'Start 25 min →');
+  // The pasted YouTube link became that task's tutorial. Start opens it and it plays.
+  await restarted
+    .locator('#list')
+    .getByRole('button', { name: /^Learn JavaScript/ })
+    .click();
+  await restarted.locator('#title').filter({ hasText: 'Learn JavaScript' }).waitFor();
+  assert.equal(await restarted.locator('#videoLabel').innerText(), 'Study tutorial');
+  const lessonOpened = browser.waitForEvent('page');
+  await restarted.click('#start');
+  const lessonPage = await lessonOpened;
+  await lessonPage.waitForURL(lessonURL, { waitUntil: 'commit' }).catch(() => {});
+  assert.equal(
+    await browser
+      .serviceWorkers()[0]
+      .evaluate(async () => (await chrome.storage.session.get('tutorialTab')).tutorialTab.url),
+    lessonURL,
+  );
+  await lessonPage.goto(lessonURL);
+  await lessonPage.locator('video').waitFor();
+  assert.equal(await restarted.locator('#start').innerText(), 'Return to task →');
+  await lessonPage.close();
+  await browser.serviceWorkers()[0].evaluate(async () => {
+    const { state } = await chrome.storage.local.get('state');
+    state.until = Date.now() - 1;
+    await chrome.storage.local.set({ state });
+  });
+  await restarted.reload();
+  await restarted.locator('#start').filter({ hasText: 'Start 25 min →' }).waitFor();
+  await free.goto('https://www.reddit.com/');
+  await free.locator('#feed').waitFor();
+  console.log('A pasted YouTube link became the task tutorial and opened on Start');
   await restarted.click('#hours');
   await restarted.check('#weekdays');
   await restarted.check('#weekends');

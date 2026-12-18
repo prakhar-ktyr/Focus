@@ -31,11 +31,11 @@ For website filtering alone, run `npm ci` and `npm run build` and load `dist/ext
 
 ## Study
 
-Add tasks in the list under the timer. Type one per line or paste several at once. A link after a title, or a Markdown link, becomes that task's resource. Select any task to work on it. Switching, finishing or removing a task keeps the timer running, so you can move on before something is done. **Edit task** changes the title, link and next step. Leave a next step before you switch so you know where to pick up.
+Add tasks in the list under the timer. Type one per line or paste several at once. A link after a title, or a Markdown link, becomes that task's resource. A YouTube video link becomes its tutorial instead. Select any task to work on it. Switching, finishing or removing a task keeps the timer running, so you can move on before something is done. **Edit task** changes the title, link and next step. Leave a next step before you switch so you know where to pick up.
 
 Choose 10, 25, 50 or 90 minutes, 2 hours, or a custom length of up to 8 hours. Focus offers your last length again. The menu bar shows the current task, time and lock status. You can start your last session length, take a break, resume or stop the timer.
 
-With YouTube selected, use **Add tutorial** to save a watch link to a task in advance. A task without a saved video can claim one additional video per protected window while studying. Only the current task's video plays. Its permission ends when the timer stops, pauses or ends, or when you switch tasks. Direct links open without playlist context.
+With YouTube selected, add a task with a YouTube link or use **Add tutorial** to save a video to a task in advance. Videos can be saved this way only outside protected windows. Start opens the video when the task has no other link. A task without a saved video can claim one additional video per protected window while studying. Only the current task's video plays. Its permission ends when the timer stops, pauses or ends, or when you switch tasks. Direct links open without playlist context.
 
 ## How protection works
 

@@ -1,5 +1,5 @@
 import { appIDs } from './bans.js';
-import { currentTask, endOfLock, type Action, type State } from './policy.js';
+import { currentTask, endOfLock, studyLink, type Action, type State } from './policy.js';
 
 let port: chrome.runtime.Port | undefined;
 let ready = false;
@@ -109,7 +109,7 @@ export async function connectMenu({ dispatch, dashboard, openResource }: Options
         const state = await dispatch(type === 'start' ? { type, minutes } : { type }).catch(() =>
           dispatch({ type: 'read' }),
         );
-        const url = currentTask(state)?.url;
+        const url = studyLink(state);
         if ((type === 'start' || type === 'resume') && url) await openResource(url);
         break;
       }

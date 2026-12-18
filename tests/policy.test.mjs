@@ -8,6 +8,7 @@ import {
   lesson,
   parseTasks,
   permittedVideo,
+  studyLink,
   formatLength,
   sameState,
 } from '../dist/extension/policy.js';
@@ -92,7 +93,7 @@ test('reject unrelated domains, executable links, malformed times and unsanction
     ['file:///tmp/file', /without sign-in/],
     ['https://user:secret@example.org/', /without sign-in/],
     ['example.org/notes', /full web address/],
-    ['https://m.reddit.com', /study resource/],
+    ['https://m.reddit.com', /m\.reddit\.com is on your ban list/],
   ])
     assert.throws(() => act(initial(), { type: 'add', tasks: [{ title: 'task', note: '', url }] }), message);
   const { schedule } = initial();
@@ -165,8 +166,8 @@ test('several tasks are added at once after the current ones, all or none', () =
   );
   assert.equal(s.current, 'two-sum');
   assert.throws(
-    () => act(initial(), add('Fine\nWatch https://www.youtube.com/watch?v=dQw4w9WgXcQ')),
-    /“Watch”: Use a study resource/,
+    () => act(initial(), add('Fine\nPlaylist https://www.youtube.com/playlist?list=abc')),
+    /“Playlist”: Link to one YouTube video/,
   );
   const first = act({ ...initial(), tasks: [] }, add('A\nB'));
   assert.deepEqual([first.current, first.tasks.length], [first.tasks[0].id, 2]);
@@ -221,9 +222,59 @@ test('editing renames a task, updates its next step and link, and checks the lin
   });
   assert.equal(s.current, 'two-sum');
   const edit = { type: 'edit', id: 'story', title: 'Story', note: '' };
-  assert.throws(() => act(initial(), { ...edit, url: 'https://x.com/home' }), /study resource/);
+  assert.throws(() => act(initial(), { ...edit, url: 'https://x.com/home' }), /x\.com is on your ban list/);
   assert.throws(() => act(initial(), { ...edit, title: ' ', url: '' }), /under 100 characters/);
   assert.throws(() => act(initial(), { ...edit, id: 'missing', url: '' }), /no longer in your list/);
+});
+test('a YouTube link becomes the task’s tutorial, only outside protected windows', () => {
+  const pasted =
+    'Learn JavaScript https://www.youtube.com/watch?v=EerdGm-ehJQ\n- Shorter https://youtu.be/dQw4w9WgXcQ';
+  let s = act(initial(), add(pasted));
+  assert.deepEqual(
+    s.tasks.slice(3).map(({ title, url, video }) => [title, url, video]),
+    [
+      ['Learn JavaScript', '', 'EerdGm-ehJQ'],
+      ['Shorter', '', 'dQw4w9WgXcQ'],
+    ],
+  );
+  // Start opens the resource, or else the tutorial.
+  assert.equal(studyLink(s), 'https://leetcode.com/problems/two-sum/');
+  s = act(s, { type: 'select', id: s.tasks[3].id });
+  assert.equal(studyLink(s), 'https://www.youtube.com/watch?v=EerdGm-ehJQ');
+  assert.equal(permittedVideo(act(s, start)), 'EerdGm-ehJQ');
+  assert.equal(studyLink(act(s, { type: 'select', id: 'story' })), '');
+  // Editing the link replaces the tutorial. A protected window keeps it fixed.
+  const edit = { type: 'edit', id: 'story', title: 'Story', note: '' };
+  const story = (state) => state.tasks.find((t) => t.id === 'story');
+  assert.deepEqual(story(act(initial(), { ...edit, url: link })), {
+    id: 'story',
+    title: 'Story',
+    note: '',
+    url: '',
+    video: 'dQw4w9WgXcQ',
+  });
+  const locked = act(act(act(initial(), { ...edit, url: link }), { type: 'select', id: 'story' }), start);
+  assert.equal(story(act(locked, { ...edit, note: 'Pause at 2:00', url: link })).note, 'Pause at 2:00');
+  assert.equal(story(act(locked, { ...edit, url: '' })).video, 'dQw4w9WgXcQ');
+  assert.throws(
+    () => act(locked, { ...edit, url: 'https://youtu.be/EerdGm-ehJQ' }),
+    /after this protected window/,
+  );
+  assert.throws(
+    () => act(locked, add('Another https://youtu.be/EerdGm-ehJQ')),
+    /after this protected window/,
+  );
+  assert.throws(
+    () => act(scheduled(), add('Another https://youtu.be/EerdGm-ehJQ')),
+    /after this protected window/,
+  );
+  // Without a YouTube ban, a video is an ordinary resource.
+  const open = initial();
+  open.bans.sites = open.bans.sites.filter((site) => site !== 'youtube.com');
+  const plain = act(act(open, start), add('Watch https://youtu.be/EerdGm-ehJQ'));
+  assert.deepEqual(plain.tasks.at(-1).url, 'https://youtu.be/EerdGm-ehJQ');
+  assert.equal(plain.tasks.at(-1).video, undefined);
+  assert.throws(() => videoID('not a link'), /Paste a YouTube watch or youtu\.be link/);
 });
 test('an older queue keeps its first task selected and gains a session length', () => {
   const old = initial();

@@ -9,6 +9,7 @@ import {
   nextStart,
   parseTasks,
   sameState,
+  studyLink,
   validLength,
   watchURL,
   type Action,
@@ -134,6 +135,7 @@ function tick() {
 function render() {
   const { until, session, schedule } = state;
   const task = currentTask(state);
+  const link = studyLink(state);
   const now = Date.now();
   displayedMinute = Math.floor(now / 60000);
   if (!lengthReady) initLength();
@@ -165,7 +167,7 @@ function render() {
         ? 'Add a task'
         : !session
           ? 'Start ' + (valid ? formatLength(minutes) : 'session') + ' →'
-          : task.url
+          : link
             ? 'Return to task →'
             : 'Mark done ✓',
   );
@@ -197,7 +199,7 @@ function render() {
   visible('active', !!session);
   visible('break', !!session && !paused);
   visible('dial', !!task || !!session);
-  visible('done', !!task && (!session || paused || !!task.url));
+  visible('done', !!task && (!session || paused || !!link));
   visible('resource', !!task?.url && !session);
   visible('video', !!task);
   for (const b of presets)
@@ -249,7 +251,7 @@ for (const d of document.querySelectorAll('dialog'))
   });
 
 function openCurrent() {
-  const url = currentTask(state)?.url;
+  const url = studyLink(state);
   if (url) void openResource(url);
 }
 el('start').onclick = async (event) => {
@@ -261,7 +263,7 @@ el('start').onclick = async (event) => {
     return;
   }
   if (!task) return newTasks.focus();
-  if (state.session) return task.url ? openCurrent() : void send({ type: 'done' });
+  if (state.session) return studyLink(state) ? openCurrent() : void send({ type: 'done' });
   if (await send({ type: 'start', minutes })) openCurrent();
 };
 el('resource').onclick = openCurrent;

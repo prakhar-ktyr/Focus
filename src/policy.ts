@@ -21,7 +21,7 @@ export type State = {
 
 // The dashboard compares this with the running worker. Chrome can serve new
 // files to a page while the previous service worker is still running.
-export const API = 3;
+export const API = 4;
 // There is no early unlock, so cap a single session to limit a mistyped length.
 export const MIN_MINUTES = 5;
 export const MAX_MINUTES = 8 * 60;
@@ -70,8 +70,7 @@ export const initial = (): State => ({
   completed: 0,
 });
 
-export function videoID(link: string): string {
-  const url = new URL(link.trim());
+function youTubeID(url: URL): string | undefined {
   const host = url.hostname.replace(/^(www|m)\./, '');
   const id =
     host === 'youtu.be'
@@ -79,12 +78,22 @@ export function videoID(link: string): string {
       : host === 'youtube.com' && url.pathname === '/watch'
         ? url.searchParams.get('v')
         : null;
-  if (!id || !/^[\w-]{11}$/.test(id) || !['http:', 'https:'].includes(url.protocol))
-    throw Error('Paste a YouTube watch or youtu.be link to one video.');
+  return id && /^[\w-]{11}$/.test(id) && ['http:', 'https:'].includes(url.protocol) ? id : undefined;
+}
+
+export function videoID(link: string): string {
+  let id: string | undefined;
+  try {
+    id = youTubeID(new URL(link.trim()));
+  } catch {
+    /* Not a web address. */
+  }
+  if (!id) throw Error('Paste a YouTube watch or youtu.be link to one video.');
   return id;
 }
 
 export const watchURL = (id: string) => 'https://www.youtube.com/watch?v=' + id;
+const lessonHost = new URL(watchURL('')).hostname;
 
 // chrome.storage returns objects with sorted keys, so compare without key order.
 const sortedKeys = (_: string, value: unknown) =>
@@ -165,6 +174,12 @@ export function lesson(state: State): string | undefined {
   return state.extra && state.extra.task === task?.id ? state.extra.video : task?.video;
 }
 
+// Start and Return to task open the task's resource, or else its lesson.
+export function studyLink(state: State): string {
+  const video = lesson(state);
+  return currentTask(state)?.url || (video ? watchURL(video) : '');
+}
+
 export function permittedVideo(state: State): string | undefined {
   return state.until && state.session && !state.session.pausedAt ? lesson(state) : undefined;
 }
@@ -242,7 +257,9 @@ function migrate(stored: StoredState): State {
   return s;
 }
 
-function checkTask(input: NewTask, bans: Bans): NewTask {
+// A link to a banned site is refused, except a single YouTube video, which becomes
+// the task's lesson. `saved` is the lesson the task already has.
+function checkTask(input: NewTask, s: State, saved?: string): Omit<Task, 'id'> {
   const [title, note, url] = [input.title, input.note, input.url].map((v) => String(v ?? '').trim());
   if (!title || title.length > 100) throw Error('Keep each task title under 100 characters.');
   if (note.length > 280) throw Error('Keep the next step under 280 characters.');
@@ -256,8 +273,21 @@ function checkTask(input: NewTask, bans: Bans): NewTask {
     if (url.length > 2048) throw Error('Use a shorter web address.');
     if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password)
       throw Error('Use a web address without sign-in information.');
-    if (includesSite(parsed.hostname, domains(bans)))
-      throw Error('Use a study resource here. Attach a YouTube video separately.');
+    const banned = domains(s.bans);
+    const video = youTubeID(parsed);
+    if (video && includesSite(lessonHost, banned)) {
+      // A new lesson mid-window would get around the one extra lesson per window.
+      if (s.until && video !== saved) throw Error('Save YouTube lessons after this protected window ends.');
+      return { title, note, url: '', video };
+    }
+    if (includesSite(parsed.hostname, banned)) {
+      const host = parsed.hostname.replace(/^www\./, '');
+      throw Error(
+        includesSite(host, ['youtube.com', 'youtu.be'])
+          ? 'Link to one YouTube video with a youtube.com/watch or youtu.be link.'
+          : host + ' is on your ban list. Link a study resource instead.',
+      );
+    }
   }
   return { title, note, url };
 }
@@ -333,7 +363,7 @@ export function update(current: StoredState, action: Action, now: number): State
       // Add all lines or none, and name the line to fix.
       const added = batch.map((item) => {
         try {
-          return { id: crypto.randomUUID(), ...checkTask(item, s.bans) };
+          return { id: crypto.randomUUID(), ...checkTask(item, s) };
         } catch (e) {
           if (batch.length === 1) throw e;
           const title = String(item?.title ?? '');
@@ -348,7 +378,7 @@ export function update(current: StoredState, action: Action, now: number): State
     case 'edit': {
       const target = s.tasks.find((t) => t.id === action.id);
       if (!target) throw Error('That task is no longer in your list.');
-      Object.assign(target, checkTask(action, s.bans));
+      Object.assign(target, checkTask(action, s, target.video));
       break;
     }
     case 'video': {
