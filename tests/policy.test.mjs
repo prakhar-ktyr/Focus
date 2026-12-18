@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { initial, update, nextStart, videoID, lesson, permittedVideo } from '../dist/extension/policy.js';
+import {
+  initial,
+  update,
+  nextStart,
+  videoID,
+  lesson,
+  parseTasks,
+  permittedVideo,
+  formatLength,
+  sameState,
+} from '../dist/extension/policy.js';
 
 const sat = (hour, minute = 0) => new Date(2026, 11, 19, hour, minute).getTime();
 const now = sat(13, 40);
@@ -13,6 +23,8 @@ function scheduled() {
 const read = (s, t) => update(s, { type: 'read' }, t);
 const act = (s, a) => update(s, typeof a === 'string' ? { type: a } : a, now);
 const link = 'https://youtu.be/dQw4w9WgXcQ?list=foo';
+const ids = (s) => s.tasks.map((t) => t.id);
+const add = (text) => ({ type: 'add', tasks: parseTasks(text) });
 
 test('a fresh profile is idle, with no unrequested restrictions', () => {
   assert.equal(read(initial(), now).until, 0);
@@ -47,12 +59,16 @@ test('pause freezes elapsed study time, resume never silently extends a lock', (
   assert.equal(resumed.session.started, sat(13, 42));
   assert.equal(read(s, sat(14)).session, undefined);
 });
-test('one extra lesson shared across starts and tasks, cleared only at expiry', () => {
+test('one extra lesson per window stays with its task across switches and restarts', () => {
   let s = act(act(scheduled(), start), { type: 'video', link });
   assert.equal(permittedVideo(s), 'dQw4w9WgXcQ');
   assert.equal(permittedVideo(act(s, 'pause')), undefined);
-  s = act(act(s, { type: 'select', id: 'story' }), start);
+  s = act(s, { type: 'select', id: 'story' });
   assert.equal(lesson(s), undefined);
+  assert.equal(permittedVideo(s), undefined);
+  assert.throws(() => act(s, { type: 'video', link }));
+  assert.equal(permittedVideo(act(s, { type: 'select', id: 'two-sum' })), 'dQw4w9WgXcQ');
+  s = act(act(s, 'stop'), start);
   assert.throws(() => act(s, { type: 'video', link }));
   assert.equal(read(s, sat(16)).extra, undefined);
 });
@@ -71,10 +87,169 @@ test('reject unrelated domains, executable links, malformed times and unsanction
     'https://youtu.be/123',
   ])
     assert.throws(() => videoID(url));
-  for (const url of ['javascript:alert(1)', 'file:///tmp/file', 'https://m.reddit.com'])
-    assert.throws(() => act(initial(), { type: 'add', title: 'task', note: '', url }));
+  for (const [url, message] of [
+    ['javascript:alert(1)', /without sign-in/],
+    ['file:///tmp/file', /without sign-in/],
+    ['https://user:secret@example.org/', /without sign-in/],
+    ['example.org/notes', /full web address/],
+    ['https://m.reddit.com', /study resource/],
+  ])
+    assert.throws(() => act(initial(), { type: 'add', tasks: [{ title: 'task', note: '', url }] }), message);
   const { schedule } = initial();
   schedule.weekdays.end = '29:02';
   assert.throws(() => act(initial(), { type: 'schedule', schedule }));
   assert.throws(() => act(initial(), 'unlock'));
+});
+
+test('sessions run from 5 minutes to 8 hours and the last length is remembered', () => {
+  assert.equal(initial().minutes, 10);
+  for (const minutes of [5, 90, 125, 480]) {
+    const s = act(initial(), { type: 'start', minutes });
+    assert.equal(s.session.ends, now + minutes * 60000);
+    assert.equal(s.until, now + minutes * 60000);
+    assert.equal(s.minutes, minutes);
+    assert.equal(read(act(s, 'stop'), s.until).minutes, minutes);
+  }
+  for (const minutes of [0, 4, 481, 2.5, NaN, '60', undefined])
+    assert.throws(() => act(initial(), { type: 'start', minutes }), /5 minutes to 8 hours/);
+  // A late session continues into the next day's scheduled window.
+  assert.equal(update(scheduled(), { type: 'start', minutes: 480 }, sat(23)).until, sat(24 + 16));
+  assert.deepEqual([10, 60, 90, 125, 480].map(formatLength), [
+    '10 min',
+    '1 hr',
+    '1 hr 30 min',
+    '2 hr 5 min',
+    '8 hr',
+  ]);
+});
+test('any task can be chosen at any time without stopping the timer or reordering', () => {
+  const started = act(initial(), start);
+  const s = act(started, { type: 'select', id: 'story' });
+  assert.equal(s.current, 'story');
+  assert.deepEqual(ids(s), ['two-sum', 'event-loop', 'story']);
+  assert.deepEqual(s.session, started.session);
+  assert.equal(s.until, started.until);
+  assert.throws(() => act(s, { type: 'select', id: 'missing' }), /no longer in your list/);
+});
+test('finishing or removing the current task moves to a neighbour and keeps the timer', () => {
+  let s = act(act(initial(), start), { type: 'select', id: 'event-loop' });
+  const session = s.session;
+  s = act(s, 'done');
+  assert.equal(s.current, 'story');
+  assert.equal(s.completed, 1);
+  s = act(s, { type: 'delete', id: 'two-sum' });
+  assert.equal(s.current, 'story');
+  s = act(act(s, add('Later')), { type: 'select', id: 'story' });
+  s = act(s, { type: 'delete', id: 'story' });
+  assert.equal(s.tasks[0].title, 'Later');
+  assert.equal(s.current, s.tasks[0].id);
+  s = act(s, 'done');
+  assert.deepEqual([s.tasks, s.current, s.completed], [[], undefined, 2]);
+  assert.deepEqual(s.session, session);
+  assert.throws(() => act(act(s, 'stop'), start), /Choose a task/);
+  assert.throws(() => act(s, { type: 'delete', id: 'story' }), /no longer in your list/);
+  // Removing the last task in the list selects the one before it.
+  assert.equal(
+    act(act(initial(), { type: 'select', id: 'story' }), { type: 'delete', id: 'story' }).current,
+    'event-loop',
+  );
+});
+test('several tasks are added at once after the current ones, all or none', () => {
+  const s = act(initial(), add('Read about heaps\nPractice tries https://example.org/tries\n\n'));
+  assert.deepEqual(
+    s.tasks.slice(3).map(({ title, url }) => [title, url]),
+    [
+      ['Read about heaps', ''],
+      ['Practice tries', 'https://example.org/tries'],
+    ],
+  );
+  assert.equal(s.current, 'two-sum');
+  assert.throws(
+    () => act(initial(), add('Fine\nWatch https://www.youtube.com/watch?v=dQw4w9WgXcQ')),
+    /“Watch”: Use a study resource/,
+  );
+  const first = act({ ...initial(), tasks: [] }, add('A\nB'));
+  assert.deepEqual([first.current, first.tasks.length], [first.tasks[0].id, 2]);
+  const many = (n) =>
+    Array.from({ length: n }, (_, i) => ({ id: 't' + i, title: 'T' + i, note: '', url: '' }));
+  assert.throws(() => act(initial(), { type: 'add', tasks: [] }), /Enter a task/);
+  assert.throws(() => act(initial(), { type: 'add', tasks: many(101) }), /up to 100/);
+  assert.equal(act({ ...initial(), tasks: many(450) }, { type: 'add', tasks: many(50) }).tasks.length, 500);
+  assert.throws(
+    () => act({ ...initial(), tasks: many(450) }, { type: 'add', tasks: many(51) }),
+    /holds up to 500/,
+  );
+  assert.throws(() => act(initial(), add('x'.repeat(101))), /under 100 characters/);
+});
+test('pasted lists become tasks with their links', () => {
+  assert.deepEqual(
+    parseTasks(`
+      - Two Sum https://leetcode.com/problems/two-sum/
+      [Valid Parentheses](https://leetcode.com/problems/valid-parentheses/)
+      * [ ] Read (https://developer.mozilla.org/en-US/docs/Web/API).
+      https://www.example.org/guides/heaps/
+      <https://en.wikipedia.org/wiki/Heap_(data_structure)>
+      Trie notes — https://example.org/trie, then practice
+
+      1. Rehearse a project story (two minutes)
+    `),
+    [
+      ['Two Sum', 'https://leetcode.com/problems/two-sum/'],
+      ['Valid Parentheses', 'https://leetcode.com/problems/valid-parentheses/'],
+      ['Read', 'https://developer.mozilla.org/en-US/docs/Web/API'],
+      ['example.org/guides/heaps', 'https://www.example.org/guides/heaps/'],
+      ['en.wikipedia.org/wiki/Heap_(data_structure)', 'https://en.wikipedia.org/wiki/Heap_(data_structure)'],
+      ['Trie notes — then practice', 'https://example.org/trie'],
+      ['1. Rehearse a project story (two minutes)', ''],
+    ].map(([title, url]) => ({ title, note: '', url })),
+  );
+  assert.deepEqual(parseTasks(' \n\n  '), []);
+});
+test('editing renames a task, updates its next step and link, and checks the link', () => {
+  const s = act(initial(), {
+    type: 'edit',
+    id: 'story',
+    title: ' Tell the story ',
+    note: 'Start with the decision',
+    url: 'https://example.org/story',
+  });
+  assert.deepEqual(s.tasks[2], {
+    id: 'story',
+    title: 'Tell the story',
+    note: 'Start with the decision',
+    url: 'https://example.org/story',
+  });
+  assert.equal(s.current, 'two-sum');
+  const edit = { type: 'edit', id: 'story', title: 'Story', note: '' };
+  assert.throws(() => act(initial(), { ...edit, url: 'https://x.com/home' }), /study resource/);
+  assert.throws(() => act(initial(), { ...edit, title: ' ', url: '' }), /under 100 characters/);
+  assert.throws(() => act(initial(), { ...edit, id: 'missing', url: '' }), /no longer in your list/);
+});
+test('an older queue keeps its first task selected and gains a session length', () => {
+  const old = initial();
+  delete old.current;
+  delete old.minutes;
+  old.tasks.reverse();
+  const s = read(old, now);
+  assert.deepEqual([s.current, s.minutes, ids(s)], ['story', 10, ['story', 'event-loop', 'two-sum']]);
+  assert.equal(read({ ...old, current: 'gone', minutes: 9000 }, now).current, 'story');
+  assert.equal(read({ ...old, minutes: 9000 }, now).minutes, 10);
+});
+test('a saved state read back with sorted keys is unchanged, so it is not rewritten', () => {
+  const s = act(initial(), start);
+  const sorted = (value) =>
+    Array.isArray(value)
+      ? value.map(sorted)
+      : value && typeof value === 'object'
+        ? Object.fromEntries(
+            Object.keys(value)
+              .sort()
+              .map((k) => [k, sorted(value[k])]),
+          )
+        : value;
+  assert.notEqual(JSON.stringify(sorted(s)), JSON.stringify(s));
+  assert(sameState(sorted(s), s));
+  assert(sameState(read(sorted(s), now), s));
+  assert(!sameState(act(s, 'pause'), s));
+  assert(!sameState(undefined, s));
 });

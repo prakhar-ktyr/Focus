@@ -61,7 +61,7 @@ try {
   const custom = await tab('https://news.custom.example.org/');
   await custom.locator('#feed').waitFor();
   await page.bringToFront();
-  if (process.env.FOCUS_SCREENSHOT) await page.screenshot({ path: 'docs/study.png' });
+  if (process.env.FOCUS_SCREENSHOT) await page.screenshot({ path: 'docs/study.png', fullPage: true });
   await page.click('#bans');
   if (process.env.FOCUS_SCREENSHOT) await page.locator('#banList').screenshot({ path: 'docs/sites.png' });
   await page.fill('#domain', 'https://www.custom.example.org/something');
@@ -77,8 +77,24 @@ try {
   await reddit.locator('#feed').waitFor();
   await page.bringToFront();
 
+  await page.click('#custom');
+  await page.fill('#customHours', '0');
+  await page.fill('#customMinutes', '3');
+  assert(await page.locator('#start').isDisabled());
+  assert.equal(await page.locator('#clock').innerText(), '--:--');
+  assert.match(await page.locator('#promise').innerText(), /from 5 minutes to 8 hours/);
+  await page.fill('#customHours', '9');
+  assert(await page.locator('#start').isDisabled());
+  await page.fill('#customHours', '3');
+  await page.fill('#customMinutes', '30');
+  assert.equal(await page.locator('#start').innerText(), 'Start 3 hr 30 min →');
+  assert.equal(await page.locator('#clock').innerText(), '3:30:00');
+  const before = Date.now();
   await page.click('#start');
   await page.locator('body.locked').waitFor();
+  const { state: long } = await page.evaluate(() => chrome.storage.local.get('state'));
+  assert.equal(long.minutes, 210);
+  assert(long.until >= before + 210 * 60000 && long.until <= Date.now() + 210 * 60000);
   await reddit.locator('#feed').waitFor({ state: 'hidden' });
   await custom.locator('#feed').waitFor({ state: 'hidden' });
   await blocked('https://custom.example.org/');
@@ -132,11 +148,46 @@ try {
   await blocked('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
   await page.click('#start');
   await tutorial.locator('video').waitFor();
+  // Switching tasks keeps the timer running and moves the video permission with the task.
+  const task = (name) => page.locator('#list').getByRole('button', { name: new RegExp('^' + name) });
+  const { state: running } = await page.evaluate(() => chrome.storage.local.get('state'));
+  await task('Rehearse a project story').click();
+  await page.locator('#title').filter({ hasText: 'Rehearse a project story' }).waitFor();
+  await tutorial.locator('video').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#label').innerText(), 'IN PROGRESS');
+  const { state: switched } = await page.evaluate(() => chrome.storage.local.get('state'));
+  assert.deepEqual(switched.session, running.session);
+  await task('Two Sum').click();
+  await tutorial.locator('video').waitFor();
   await page.click('#stop');
   await blocked('https://m.reddit.com/');
-  console.log('Exact video, SPA navigation, break, resume and early stop passed');
+  console.log('Exact video, task switching, SPA navigation, break, resume and early stop passed');
+  // Finish a task mid-session. A slow double click must not finish the next one too.
+  await page.click('[data-time="25"]');
+  await page.click('#start');
+  await page.fill('#newTasks', 'Review notes');
+  await page.locator('#newTasks').press('Enter');
+  await task('Review notes').waitFor();
+  await task('Rehearse a project story').click();
+  await page.locator('#start').filter({ hasText: 'Mark done ✓' }).waitFor();
+  const target = await page.locator('#start').boundingBox();
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2);
+  await page.mouse.down({ clickCount: 1 });
+  await page.mouse.up({ clickCount: 1 });
+  await page.locator('#complete').filter({ hasText: '1 task done' }).waitFor();
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('#complete').innerText(), '1 task done');
+  assert.equal(await page.locator('#title').innerText(), 'Review notes');
+  assert.equal(await page.locator('#start').innerText(), 'Mark done ✓');
+  assert.equal(await page.locator('#label').innerText(), 'IN PROGRESS');
+  console.log('Finishing a task moved to its neighbour and kept the timer');
   await browser.close();
   const restarted = await launch();
+  assert.equal(await restarted.locator('#start').innerText(), 'Mark done ✓');
+  await restarted.click('#stop');
+  await restarted.locator('#start').filter({ hasText: 'Start 25 min →' }).waitFor();
   await blocked('https://x.com/');
   console.log('Restart preserved active protection');
   const worker = browser.serviceWorkers()[0];
@@ -150,16 +201,23 @@ try {
   const free = await tab('https://www.reddit.com/');
   await free.locator('#feed').waitFor();
   console.log('Expiry released the feed');
-  await restarted.click('#queue');
-  await restarted.fill('input[name=title]', 'Read about queues');
-  await restarted.fill('input[name=note]', 'Sketch a queue');
-  await restarted.locator('#add button').click();
-  await restarted.getByText('Read about queues').click();
+  await restarted.fill('#newTasks', 'Read about queues https://example.org/queues\n- Sketch a stack');
+  assert.equal(await restarted.locator('#addTasks').innerText(), 'Add 2 tasks');
+  await restarted.locator('#newTasks').press('Enter');
+  await restarted.locator('#count').filter({ hasText: '5' }).waitFor();
+  assert.equal(await restarted.inputValue('#newTasks'), '');
+  await restarted
+    .locator('#list')
+    .getByRole('button', { name: /^Read about queues/ })
+    .click();
+  await restarted.locator('#title').filter({ hasText: 'Read about queues' }).waitFor();
   await restarted.click('#edit');
+  assert.equal(await restarted.inputValue('#taskLink'), 'https://example.org/queues');
   await restarted.fill('#next', 'Implement enqueue');
   await restarted.locator('#update .primary').click();
   await restarted.reload();
-  await restarted.getByText('Implement enqueue').waitFor();
+  await restarted.locator('#note').filter({ hasText: 'Implement enqueue' }).waitFor();
+  assert.equal(await restarted.locator('#start').innerText(), 'Start 25 min →');
   await restarted.click('#hours');
   await restarted.check('#weekdays');
   await restarted.check('#weekends');
@@ -180,7 +238,7 @@ try {
     await restarted.uncheck('#weekends');
     await restarted.locator('#schedule .primary').click();
     await blocked('https://reddit.com/');
-    console.log('Queue, notes, automatic protection and schedule changes passed');
+    console.log('Tasks, notes, automatic protection and schedule changes passed');
   }
   assert.deepEqual(errors, []);
 } finally {

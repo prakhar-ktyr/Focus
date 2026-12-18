@@ -45,8 +45,12 @@ try {
   if (!(await manager.getByRole('button', { name: 'Load unpacked' }).isVisible())) await toggle.click();
   await manager.getByRole('button', { name: 'Load unpacked' }).waitFor();
   const worker = browser.serviceWorkers()[0] ?? (await browser.waitForEvent('serviceworker'));
+  // Older versions had no ban list or session length, and kept the selected task first.
   const legacy = initial();
   delete legacy.bans;
+  delete legacy.current;
+  delete legacy.minutes;
+  legacy.tasks.reverse();
   legacy.tasks[0].note = 'Saved before upgrade';
   legacy.schedule.weekdays = { enabled: true, start: '10:00', end: '10:30' };
   legacy.completed = 4;
@@ -68,12 +72,13 @@ try {
   await current.locator('body.locked').waitFor();
   await current.locator('#coverage').filter({ hasText: /sites/ }).waitFor();
   const { state } = await current.evaluate(() => chrome.storage.local.get('state'));
-  assert.deepEqual(state, { ...legacy, bans: initial().bans });
+  assert.deepEqual(state, { ...legacy, bans: initial().bans, current: 'story', minutes: 10 });
+  assert.equal(await current.locator('#title').innerText(), 'Rehearse a project story');
   await current.click('#bans');
   await current.click('#showApps');
   assert(await current.getByRole('checkbox', { name: 'Safari' }).isChecked());
   assert.deepEqual(errors, []);
-  console.log('Recovered from an old worker and preserved the queue, schedule, progress and lock.');
+  console.log('Recovered from an old worker and preserved the tasks, schedule, progress and lock.');
 } finally {
   await browser?.close();
   await rm(directory, { recursive: true, force: true });

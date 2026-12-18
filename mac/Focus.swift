@@ -23,6 +23,9 @@ struct Snapshot: Codable {
     let until: Double
     let session: Session?
     let proposedEnd: Double
+    // The most recent session length and its lock end, from Focus 0.3.
+    let minutes: Double?
+    let plannedEnd: Double?
     let apps: [String]?
     let schedule: AppPolicy.Schedule?
 
@@ -135,7 +138,7 @@ struct Panel: View {
                       systemImage: protected ? "lock.fill" : "lock.open")
                     .font(.callout.weight(.medium)).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10).background(.green.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
-                Text(s.title.isEmpty ? "Your queue is clear" : s.title)
+                Text(s.title.isEmpty ? "No tasks yet" : s.title)
                     .font(.title3.weight(.semibold)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 if !s.note.isEmpty {
                     Text(s.note).foregroundStyle(.secondary).lineLimit(4).fixedSize(horizontal: false, vertical: true)
@@ -155,10 +158,11 @@ struct Panel: View {
                         Button("Stop timer") { bridge.send("stop") }
                     }
                 } else if !s.title.isEmpty {
-                    Text("Starting locks the ban list until " + Self.time(s.proposedEnd) + ". No early unlock.")
+                    let minutes = Int(s.minutes ?? 10)
+                    Text("Starting locks the ban list until " + Self.time(s.plannedEnd ?? s.proposedEnd) + ". No early unlock.")
                         .font(.caption).foregroundStyle(.secondary)
-                    Button { bridge.send("start") } label: {
-                        Text("Start 10 minutes").frame(maxWidth: .infinity)
+                    Button { bridge.send("start", fields: ["minutes": minutes]) } label: {
+                        Text("Start " + Self.length(minutes)).frame(maxWidth: .infinity)
                     }.buttonStyle(.borderedProminent).controlSize(.large)
                 }
             } else {
@@ -176,5 +180,9 @@ struct Panel: View {
     }
     private static func time(_ ms: Double) -> String {
         Snapshot.date(ms).formatted(date: .omitted, time: .shortened)
+    }
+    private static func length(_ minutes: Int) -> String {
+        [minutes / 60 > 0 ? "\(minutes / 60) hr" : nil, minutes % 60 > 0 ? "\(minutes % 60) min" : nil]
+            .compactMap { $0 }.joined(separator: " ")
     }
 }

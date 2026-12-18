@@ -2,9 +2,11 @@ import { domains, matches, optionalDomains } from './bans.js';
 import { pickApp, notifyMenu, connectMenu, hideMenu } from './menu.js';
 import { openResource } from './resource.js';
 import {
+  API,
   initial,
   nextStart,
   permittedVideo,
+  sameState,
   update,
   watchURL,
   type Action,
@@ -126,7 +128,7 @@ function dispatch(action: Action): Promise<State> {
         throw Error('Grant access to each selected website to save the list.');
     }
     await registerSites(state);
-    if (JSON.stringify(saved) !== JSON.stringify(state)) await chrome.storage.local.set({ state });
+    if (!sameState(saved, state)) await chrome.storage.local.set({ state });
     await enforce(state, now);
     notifyMenu(state);
     return state;
@@ -181,7 +183,7 @@ chrome.runtime.onMessage.addListener(
         return true;
       }
       dispatch(action as Action)
-        .then((state) => reply({ state }))
+        .then((state) => reply({ state, api: API }))
         .catch((error) => reply({ error: error.message }));
     } else return;
     return true;

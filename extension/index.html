@@ -11,7 +11,6 @@
     <header>
       <div class="brand"><span class="mark"></span>Focus</div>
       <nav hidden>
-        <button class="plain" id="queue">Tasks <span id="count"></span></button>
         <button class="plain" id="bans">Ban list</button>
         <button class="outline" id="hours">Protected hours</button>
       </nav>
@@ -19,8 +18,8 @@
     <section class="card" id="upgrade" role="status" hidden>
       <h2>Finish updating Focus</h2>
       <p>
-        Chrome is still running an older version of Focus. Reload the extension to use your ban list. Your
-        tasks and schedule will stay saved.
+        Chrome is still running an older version of Focus in the background. Reload the extension to finish
+        updating. Your tasks, schedule and active block stay saved.
       </p>
       <button class="primary" id="reloadFocus">Reload Focus</button>
       <p>If Chrome asks, review the new permissions in <strong>chrome://extensions</strong>.</p>
@@ -35,17 +34,27 @@
             <div class="kicker" id="label"></div>
             <h1 id="title"></h1>
             <p id="note"></p>
-            <button class="text" id="edit">Edit next step</button>
+            <button class="text" id="edit">Edit task</button>
           </div>
           <div id="dial" aria-hidden="true">
             <div><strong id="clock"></strong><span id="clockLabel"></span></div>
           </div>
         </div>
         <div class="controls">
-          <div class="segments" id="durations" role="group" aria-label="Study duration">
+          <div class="segments" id="durations" role="group" aria-label="Session length">
             <button data-time="10" aria-pressed="true">10 min</button>
             <button data-time="25" aria-pressed="false">25 min</button>
             <button data-time="50" aria-pressed="false">50 min</button>
+            <button data-time="90" aria-pressed="false">90 min</button>
+            <button data-time="120" aria-pressed="false">2 hr</button>
+            <button id="custom" aria-pressed="false" aria-controls="customTime">Custom</button>
+          </div>
+          <div id="customTime" role="group" aria-label="Custom session length" hidden>
+            <input id="customHours" aria-label="Hours" type="number" min="0" max="8" step="1" />
+            <span>hr</span>
+            <input id="customMinutes" aria-label="Minutes" type="number" min="0" max="59" step="5" />
+            <span>min</span>
+            <small>From 5 minutes to 8 hours</small>
           </div>
           <div class="row" id="active">
             <button id="break" class="outline">Take a break</button>
@@ -61,6 +70,24 @@
           <button class="text" id="resource">Open task ↗</button>
           <button class="text" id="done">Mark done ✓</button>
         </div>
+      </section>
+      <section class="card" id="taskPanel" aria-labelledby="taskHeading">
+        <div class="heading">
+          <h2 id="taskHeading">Tasks <span id="count"></span></h2>
+          <span id="taskHint"></span>
+        </div>
+        <ul id="list"></ul>
+        <form id="add">
+          <textarea
+            id="newTasks"
+            aria-label="New tasks"
+            aria-describedby="addHint"
+            rows="1"
+            placeholder="Add a task, or paste several on separate lines"
+          ></textarea>
+          <button class="outline" id="addTasks">Add task</button>
+        </form>
+        <p id="addHint">Put a link after a title to attach it. Shift-Return starts a new line.</p>
       </section>
       <footer><span id="summary"></span><span id="complete"></span></footer>
     </main>
@@ -117,37 +144,25 @@
         <p id="menuHelp"></p>
       </section>
     </dialog>
-    <dialog id="tasks">
-      <div class="heading">
-        <h2>Study queue</h2>
-        <button class="close" aria-label="Close">×</button>
-      </div>
-      <div id="list"></div>
-      <form id="add">
-        <h3>Add a task</h3>
-        <label
-          >Title<input required maxlength="100" name="title" placeholder="Solve a sliding window problem"
-        /></label>
-        <label>Next step<input maxlength="280" name="note" placeholder="Start with a small example" /></label>
-        <label>Resource link (optional)<input type="url" name="url" placeholder="https://…" /></label>
-        <button class="primary">Add to queue</button>
-      </form>
-    </dialog>
     <dialog id="notes">
       <form id="update">
         <div class="heading">
-          <h2>Where to pick up</h2>
+          <h2>Edit task</h2>
           <button type="button" class="close" aria-label="Close">×</button>
         </div>
+        <p>Leave a next step before you switch, so you know where to pick up.</p>
+        <label>Title<input id="taskTitle" required maxlength="100" /></label>
         <label
           >Next step<textarea
             maxlength="280"
             id="next"
             rows="3"
-            placeholder="Leave a small step for next time"
+            placeholder="Where to pick up when you come back"
+            autofocus
           ></textarea>
         </label>
-        <button class="primary">Save next step</button>
+        <label>Resource link (optional)<input id="taskLink" type="url" placeholder="https://…" /></label>
+        <button class="primary">Save task</button>
       </form>
     </dialog>
     <dialog id="videos">

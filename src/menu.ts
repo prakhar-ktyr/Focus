@@ -1,5 +1,5 @@
 import { appIDs } from './bans.js';
-import { endOfLock, type Action, type State } from './policy.js';
+import { currentTask, endOfLock, type Action, type State } from './policy.js';
 
 let port: chrome.runtime.Port | undefined;
 let ready = false;
@@ -14,16 +14,24 @@ type Options = {
 export function notifyMenu(state: State) {
   if (!port || !ready) return;
   const now = Date.now();
+  const task = currentTask(state);
   const snapshot = {
     apps: appIDs(state.bans),
     schedule: state.schedule,
-    title: state.tasks[0]?.title ?? '',
-    note: state.tasks[0]?.note ?? '',
+    title: task?.title ?? '',
+    note: task?.note ?? '',
     until: state.until,
     session: state.session,
+    // Companions built before session lengths only offer ten minutes.
     proposedEnd: endOfLock(state, now, now + 600000),
+    minutes: state.minutes,
+    plannedEnd: endOfLock(state, now, now + state.minutes * 60000),
   };
-  const next = JSON.stringify({ ...snapshot, proposedEnd: Math.floor(snapshot.proposedEnd / 60000) });
+  const next = JSON.stringify({
+    ...snapshot,
+    proposedEnd: Math.floor(snapshot.proposedEnd / 60000),
+    plannedEnd: Math.floor(snapshot.plannedEnd / 60000),
+  });
   if (next !== last) {
     port.postMessage(snapshot);
     last = next;
@@ -96,11 +104,13 @@ export async function connectMenu({ dispatch, dashboard, openResource }: Options
       case 'resume':
       case 'stop':
       case 'start': {
-        const state = await dispatch(type === 'start' ? { type, minutes: 10 } : { type }).catch(() =>
+        // Only a companion that shows the length sends one.
+        const minutes = Number.isInteger(message.minutes) ? message.minutes : 10;
+        const state = await dispatch(type === 'start' ? { type, minutes } : { type }).catch(() =>
           dispatch({ type: 'read' }),
         );
-        if ((type === 'start' || type === 'resume') && state.tasks[0]?.url)
-          await openResource(state.tasks[0].url);
+        const url = currentTask(state)?.url;
+        if ((type === 'start' || type === 'resume') && url) await openResource(url);
         break;
       }
     }

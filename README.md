@@ -1,8 +1,8 @@
 # Focus for Mac
 
-A local study queue and distraction blocker. Set protected hours or start a 10, 25 or 50 minute session. Only websites and applications on your ban list are restricted. Stopping the timer or taking a break keeps the block in effect until its displayed end.
+A local study list and distraction blocker. Set protected hours or start a session of 5 minutes to 8 hours. Only websites and applications on your ban list are restricted. Stopping the timer or taking a break keeps the block in effect until its displayed end.
 
-![Focus study queue showing the next task and a ten-minute timer](docs/study.png)
+![Focus dashboard showing the current task, session lengths and the task list](docs/study.png)
 
 ## Set up
 
@@ -31,9 +31,11 @@ For website filtering alone, run `npm ci` and `npm run build` and load `dist/ext
 
 ## Study
 
-Use **Tasks** to prepare a resource and first step. **Edit next step** leaves a note for later. The menu bar shows the task, time and lock status. You can start ten minutes, take a break, resume or stop the timer.
+Add tasks in the list under the timer. Type one per line or paste several at once. A link after a title, or a Markdown link, becomes that task's resource. Select any task to work on it. Switching, finishing or removing a task keeps the timer running, so you can move on before something is done. **Edit task** changes the title, link and next step. Leave a next step before you switch so you know where to pick up.
 
-With YouTube selected, use **Add tutorial** to save a watch link to a task in advance. A task without a saved video can claim one additional video per protected window while studying. Its permission ends when the timer stops, pauses or ends. Direct links open without playlist context.
+Choose 10, 25, 50 or 90 minutes, 2 hours, or a custom length of up to 8 hours. Focus offers your last length again. The menu bar shows the current task, time and lock status. You can start your last session length, take a break, resume or stop the timer.
+
+With YouTube selected, use **Add tutorial** to save a watch link to a task in advance. A task without a saved video can claim one additional video per protected window while studying. Only the current task's video plays. Its permission ends when the timer stops, pauses or ends, or when you switch tasks. Direct links open without playlist context.
 
 ## How protection works
 
@@ -50,6 +52,6 @@ To uninstall, disconnect the Mac outside protected hours, remove the extension i
 
 ## Tests
 
-- `npm test` builds TypeScript and checks the policy, migration and list selection.
-- Run `npx playwright install chromium` once, then `npm run test:browser`. It tests upgrading while an old background worker is running. A separate disposable extension copy with one pre-granted test host checks navigation, custom and excluded domains, open tabs, breaks, restarts and expiry.
+- `npm test` builds TypeScript and checks the policy, migration, task parsing and list selection.
+- Run `npx playwright install chromium` once, then `npm run test:browser`. It tests upgrading while an old background worker is running. A separate disposable extension copy with one pre-granted test host checks navigation, custom and excluded domains, open tabs, breaks, session lengths, task switching, restarts and expiry.
 - `npm run test:mac` builds the app, prepares the extension in a temporary profile and tests native messaging, app matching and hiding a disposable test app across Chrome exit. A menu icon may appear briefly.
