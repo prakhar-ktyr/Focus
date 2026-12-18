@@ -26,6 +26,10 @@
       <p>If Chrome asks, review the new permissions in <strong>chrome://extensions</strong>.</p>
     </section>
     <main hidden>
+      <div id="blockedNotice" role="status" hidden>
+        <span id="blockedText"></span>
+        <button class="close" id="dismissBlocked" aria-label="Dismiss">×</button>
+      </div>
       <section class="card">
         <div class="status" role="status">
           <span id="status"></span><span id="coverage">This Chrome profile</span>
@@ -119,29 +123,19 @@
         <button class="primary" id="saveBans">Save ban list</button>
       </div>
     </dialog>
-    <dialog id="settings">
-      <form id="schedule">
-        <div class="heading">
-          <h2>Protected hours</h2>
-          <button type="button" class="close" aria-label="Close">×</button>
-        </div>
-        <p>
-          Block your selected websites and apps automatically, even when no timer is running. Times follow
-          your Mac’s local clock.
-        </p>
-        <div class="times">
-          <label><input type="checkbox" id="weekdays" /> Weekdays</label>
-          <input aria-label="Weekday start" id="weekdaysStart" type="time" required /> to
-          <input aria-label="Weekday end" id="weekdaysEnd" type="time" required />
-        </div>
-        <div class="times">
-          <label><input type="checkbox" id="weekends" /> Weekends</label>
-          <input aria-label="Weekend start" id="weekendsStart" type="time" required /> to
-          <input aria-label="Weekend end" id="weekendsEnd" type="time" required />
-        </div>
-        <p id="effect"></p>
-        <button class="primary">Save hours</button>
-      </form>
+    <dialog id="settings" aria-labelledby="hoursHeading">
+      <div class="heading">
+        <h2 id="hoursHeading">Protected hours</h2>
+        <button type="button" class="close" aria-label="Close">×</button>
+      </div>
+      <p>
+        Block your ban list automatically, even when no timer is running. Repeat a block every week or
+        choose dates. Times follow your Mac’s clock.
+      </p>
+      <ul id="blocks"></ul>
+      <p id="noBlocks">No blocks yet.</p>
+      <button type="button" class="outline" id="addBlock">Add a block</button>
+      <p id="effect"></p>
       <section class="connection">
         <h3>Browser coverage</h3>
         <p id="profiles"></p>
@@ -150,6 +144,55 @@
         <button id="menu" class="outline">Connect menu bar</button>
         <p id="menuHelp"></p>
       </section>
+    </dialog>
+    <dialog id="blockDialog" aria-labelledby="blockHeading">
+      <form id="blockForm">
+        <div class="heading">
+          <h2 id="blockHeading">New block</h2>
+          <button type="button" class="close" aria-label="Close">×</button>
+        </div>
+        <div class="segments" id="repeat" role="group" aria-label="Repeat">
+          <button type="button" id="weekly" aria-pressed="true">Every week</button>
+          <button type="button" id="once" aria-pressed="false">On dates</button>
+        </div>
+        <div class="field" id="dayPicker">
+          <div class="fieldHead">
+            <span id="daysLabel">Days</span>
+            <span class="presets">
+              <button type="button" class="text" data-days="1,2,3,4,5">Weekdays</button>
+              <button type="button" class="text" data-days="0,6">Weekends</button>
+              <button type="button" class="text" data-days="0,1,2,3,4,5,6">Every day</button>
+            </span>
+          </div>
+          <div class="chips" id="dayChips" role="group" aria-labelledby="daysLabel"></div>
+        </div>
+        <div class="field" id="datePicker" hidden>
+          <div class="fieldHead month">
+            <button type="button" class="plain" id="prevMonth" aria-label="Previous month">‹</button>
+            <span id="monthName" aria-live="polite"></span>
+            <button type="button" class="plain" id="nextMonth" aria-label="Next month">›</button>
+          </div>
+          <div id="calendar" role="group" aria-labelledby="monthName"></div>
+          <p id="picked"></p>
+        </div>
+        <div class="field">
+          <div class="fieldHead">
+            <span>Time</span>
+            <label class="check"><input type="checkbox" id="allDay" /> All day</label>
+          </div>
+          <div class="times" id="timeRange">
+            <input aria-label="Start time" id="blockStart" type="time" required />
+            <span>to</span>
+            <input aria-label="End time" id="blockEnd" type="time" required />
+            <small id="nextDay" hidden>next day</small>
+          </div>
+        </div>
+        <p id="blockEffect" role="status"></p>
+        <div class="heading">
+          <button type="button" class="plain" id="cancelBlock">Cancel</button>
+          <button class="primary" id="saveBlock">Save block</button>
+        </div>
+      </form>
     </dialog>
     <dialog id="history">
       <div class="heading">

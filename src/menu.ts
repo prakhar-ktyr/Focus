@@ -1,5 +1,6 @@
 import { appIDs } from './bans.js';
 import { currentTask, endOfLock, studyLink, type Action, type State } from './policy.js';
+import { upcoming } from './schedule.js';
 
 let port: chrome.runtime.Port | undefined;
 let ready = false;
@@ -17,7 +18,10 @@ export function notifyMenu(state: State) {
   const task = currentTask(state);
   const snapshot = {
     apps: appIDs(state.bans),
-    schedule: state.schedule,
+    // The helper blocks apps in these windows while Chrome is closed. Companions
+    // from Focus 0.4 and earlier need weekday and weekend hours instead, so they
+    // report app protection as unavailable until Focus.app is updated.
+    windows: upcoming(state.schedule, now),
     title: task?.title ?? '',
     note: task?.note ?? '',
     until: state.until,

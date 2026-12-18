@@ -99,7 +99,16 @@ try {
   await expectFile('visibility', 'hidden');
   console.log('App protection continued with Chrome closed.');
   const rules = JSON.parse(await readFile(join(profile, rulesFile), 'utf8'));
+  // A scheduled block keeps apps hidden after the timer's lock has ended.
   rules.until = 0;
+  rules.windows = [{ start: Date.now() - 1000, end: Date.now() + 60000 }];
+  await writeFile(join(profile, rulesFile), JSON.stringify(rules));
+  await wait(1300);
+  await writeFile(join(profile, 'show'), '');
+  await wait(1300);
+  await expectFile('visibility', 'hidden');
+  console.log('A scheduled block kept the app hidden after the lock ended.');
+  rules.windows = [];
   await writeFile(join(profile, rulesFile), JSON.stringify(rules));
   await wait(1300);
   await writeFile(join(profile, 'show'), '');

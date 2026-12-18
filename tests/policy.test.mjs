@@ -16,13 +16,15 @@ import {
   formatSpent,
   MAX_HISTORY,
 } from '../dist/extension/policy.js';
+import { ALL_DAY, upcoming } from '../dist/extension/schedule.js';
 
 const sat = (hour, minute = 0) => new Date(2026, 11, 19, hour, minute).getTime();
 const now = sat(13, 40);
 const start = { type: 'start', minutes: 10 };
+// Weekends from 6 AM to 4 PM, the second suggestion, switched on.
 function scheduled() {
   const state = initial();
-  state.schedule.weekends.enabled = true;
+  state.schedule[1].on = true;
   return state;
 }
 const read = (s, t) => update(s, { type: 'read' }, t);
@@ -57,12 +59,22 @@ test('manual locks merge with scheduled windows in either direction', () => {
   assert.equal(update(scheduled(), start, sat(15, 55)).until, sat(16, 5));
   assert.equal(read(act(initial(), start), sat(13, 50)).session, undefined);
 });
-test('pause freezes elapsed study time, resume never silently extends a lock', () => {
+test('a break pauses the timer and resume gives back the time that was left', () => {
   const s = update(act(initial(), start), { type: 'pause' }, sat(13, 43));
+  // The ban list stays on during the break, until the end shown at the start.
+  assert.equal(read(s, sat(13, 49)).until, sat(13, 50));
   const resumed = update(s, { type: 'resume' }, sat(13, 45));
-  assert.equal(resumed.session.ends, sat(13, 50));
-  assert.equal(resumed.session.started, sat(13, 42));
-  assert.equal(read(s, sat(14)).session, undefined);
+  assert.deepEqual([resumed.session.started, resumed.session.ends], [sat(13, 42), sat(13, 52)]);
+  assert.equal(resumed.until, sat(13, 52));
+  // A break can outlast the protection. Resuming turns it back on for the time left.
+  const late = read(s, sat(14));
+  assert.deepEqual([late.until, late.session.pausedAt], [0, sat(13, 43)]);
+  const back = update(late, { type: 'resume' }, sat(14));
+  assert.deepEqual([back.session.ends, back.until], [sat(14, 7), sat(14, 7)]);
+  assert.equal(read(back, sat(14, 7)).session, undefined);
+  // Stopping ends the session but not the protection. A paused session must be resumed or stopped first.
+  assert.equal(update(resumed, { type: 'stop' }, sat(13, 46)).until, sat(13, 52));
+  assert.throws(() => update(s, start, sat(13, 44)), /Resume or stop/);
 });
 test('one extra lesson per window stays with its task across switches and restarts', () => {
   let s = act(act(scheduled(), start), { type: 'video', link });
@@ -101,8 +113,8 @@ test('reject unrelated domains, executable links, malformed times and unsanction
   ])
     assert.throws(() => act(initial(), { type: 'add', tasks: [{ title: 'task', note: '', url }] }), message);
   const { schedule } = initial();
-  schedule.weekdays.end = '29:02';
-  assert.throws(() => act(initial(), { type: 'schedule', schedule }));
+  schedule[0].end = '29:02';
+  assert.throws(() => act(initial(), { type: 'schedule', schedule }), /start and end time/);
   assert.throws(() => act(initial(), 'unlock'));
 });
 
@@ -333,11 +345,11 @@ test('study time goes to the current task without breaks and stays in history un
       done: true,
     },
   ]);
-  // The break shortened the session to 13:10. Its last minute goes to the story.
+  // The break moved the end to 13:12. The last three minutes go to the story.
   s = update(s, { type: 'read' }, sat(13, 15));
   assert.equal(s.session, undefined);
-  assert.equal(spent(s, 'story'), minute);
-  assert.equal(totalStudied(s, sat(13, 15)), 8 * minute);
+  assert.equal(spent(s, 'story'), 3 * minute);
+  assert.equal(totalStudied(s, sat(13, 15)), 10 * minute);
   // A removed task keeps its study time in the history. An untouched one leaves nothing.
   s = at(s, { type: 'delete', id: 'story' }, 16);
   s = at(s, { type: 'add', tasks: [{ title: 'Fresh', note: '', url: '' }] }, 16);
@@ -346,10 +358,10 @@ test('study time goes to the current task without breaks and stays in history un
     s.history.map(({ title, spent, done }) => [title, spent, done]),
     [
       ['Trace the JavaScript event loop', 4 * minute, true],
-      ['Rehearse a project story', minute, false],
+      ['Rehearse a project story', 3 * minute, false],
     ],
   );
-  assert.equal(totalStudied(s, sat(13, 17)), 8 * minute);
+  assert.equal(totalStudied(s, sat(13, 17)), 10 * minute);
   s = at(s, 'clearHistory', 18);
   assert.deepEqual([s.history, s.completed, spent(s, 'two-sum')], [[], 0, 3 * minute]);
   assert.equal(totalStudied(s, sat(13, 18)), 3 * minute);
@@ -390,4 +402,111 @@ test('a full history keeps the newest tasks and the total time', () => {
     '< 1 min',
     '1 hr 30 min',
   ]);
+});
+
+const block = (fields) => ({ days: [], dates: [], start: '09:00', end: '17:00', on: true, ...fields });
+const planned = (...schedule) => ({ ...initial(), schedule });
+const everyDay = [0, 1, 2, 3, 4, 5, 6];
+
+test('weekly blocks run only on their days', () => {
+  // Mondays and Wednesdays from 9 to 5. 21 December 2026 is a Monday.
+  const mon = (hour) => sat(48 + hour);
+  const s = planned(block({ days: [1, 3] }));
+  assert.equal(read(s, mon(10)).until, mon(17));
+  assert.equal(read(s, mon(24 + 10)).until, 0);
+  assert.equal(read(s, mon(48 + 10)).until, mon(48 + 17));
+  assert.equal(nextStart(s.schedule, mon(17)), mon(48 + 9));
+  assert.equal(read(planned(block({ days: [1, 3], on: false })), mon(10)).until, 0);
+});
+test('one-time blocks run on their dates, then leave the schedule', () => {
+  // All of Saturday 19 and Monday 21 December.
+  const s = planned(block({ dates: ['2026-12-19', '2026-12-21'], ...ALL_DAY }));
+  assert.equal(read(s, sat(9)).until, sat(24));
+  const sunday = read(s, sat(24 + 9));
+  assert.equal(sunday.until, 0);
+  assert.deepEqual(sunday.schedule[0].dates, ['2026-12-21']);
+  assert.equal(nextStart(sunday.schedule, sat(24 + 9)), sat(48));
+  assert.deepEqual(read(s, sat(72)).schedule, []);
+  // A date weeks ahead is found as the next block.
+  assert.equal(nextStart(planned(block({ dates: ['2027-02-01'] })).schedule, now), new Date(2027, 1, 1, 9).getTime());
+});
+test('all-day blocks on consecutive days protect until the end of the last one', () => {
+  const weekend = planned(block({ dates: ['2026-12-19', '2026-12-20'], ...ALL_DAY }));
+  assert.equal(read(weekend, sat(13)).until, sat(48));
+  // Every day, all day, commits only through tomorrow. Removing the block cannot end it early.
+  const always = read(planned(block({ days: everyDay, ...ALL_DAY })), sat(13));
+  assert.equal(always.until, sat(48));
+  const removed = update(always, { type: 'schedule', schedule: [] }, sat(14));
+  assert.equal(removed.until, sat(48));
+  assert.equal(read(removed, sat(48)).until, 0);
+});
+test('overnight blocks continue past midnight', () => {
+  const s = planned(block({ days: everyDay, start: '23:00', end: '07:00' }));
+  assert.equal(read(s, sat(23, 30)).until, sat(24 + 7));
+  // Friday night's block is still on early on Saturday.
+  assert.equal(read(s, sat(3)).until, sat(7));
+  assert.equal(read(s, sat(7)).until, 0);
+  assert.equal(nextStart(s.schedule, sat(7)), sat(23));
+  // A session that runs into tonight's block continues with it.
+  assert.equal(update(s, { type: 'start', minutes: 60 }, sat(22, 30)).until, sat(24 + 7));
+});
+test('schedules are checked, ordered and cleaned before saving', () => {
+  for (const [bad, message] of [
+    [block({}), /at least one day or date/],
+    [block({ days: [7] }), /could not read/],
+    [block({ days: [1], dates: ['2026-12-21'] }), /could not read/],
+    [block({ dates: ['2026-02-30'] }), /could not read/],
+    [block({ dates: ['2028-01-01'] }), /within the next year/],
+    [block({ days: [1], end: '09:00' }), /different start and end/],
+    [block({ days: [1], start: '9:00' }), /start and end time/],
+    [block({ days: [1], start: '10:00', end: '24:00' }), /start and end time/],
+    [block({ days: [1], on: 'yes' }), /could not read/],
+  ])
+    assert.throws(() => act(initial(), { type: 'schedule', schedule: [bad] }), message);
+  const many = Array.from({ length: 31 }, () => block({ days: [1] }));
+  assert.throws(() => act(initial(), { type: 'schedule', schedule: many }), /up to 30 blocks/);
+  // Days and dates are kept in order, once each. Yesterday's date is dropped.
+  const saved = act(initial(), {
+    type: 'schedule',
+    schedule: [block({ days: [3, 1, 3] }), block({ dates: ['2026-12-25', '2026-12-18', '2026-12-25'] })],
+  }).schedule;
+  assert.deepEqual(
+    saved.map((b) => [b.days, b.dates]),
+    [
+      [[1, 3], []],
+      [[], ['2026-12-25']],
+    ],
+  );
+  // A block whose dates have all passed is removed on save.
+  assert.deepEqual(act(initial(), { type: 'schedule', schedule: [block({ dates: ['2026-12-18'] })] }).schedule, []);
+});
+test('older weekday and weekend hours become weekly blocks', () => {
+  const hours = {
+    weekdays: { enabled: true, start: '20:00', end: '21:30' },
+    weekends: { enabled: false, start: '06:00', end: '16:00' },
+  };
+  const expected = [
+    { days: [1, 2, 3, 4, 5], dates: [], start: '20:00', end: '21:30', on: true },
+    { days: [0, 6], dates: [], start: '06:00', end: '16:00', on: false },
+  ];
+  assert.deepEqual(read({ ...initial(), schedule: hours }, now).schedule, expected);
+  // A dashboard opened before the update can still save its hours.
+  assert.deepEqual(act(initial(), { type: 'schedule', schedule: hours }).schedule, expected);
+});
+test('the Mac helper receives the coming four weeks of windows, joined', () => {
+  const s = planned(
+    block({ dates: ['2026-12-19', '2026-12-20'], ...ALL_DAY }),
+    block({ days: [1], start: '20:00', end: '22:00' }),
+    block({ days: [2], start: '20:00', end: '22:00', on: false }),
+  );
+  const windows = upcoming(s.schedule, now);
+  // Saturday and Sunday join into one window, followed by four Monday evenings.
+  assert.deepEqual(windows[0], { start: sat(0), end: sat(48) });
+  assert.deepEqual(windows[1], { start: sat(48 + 20), end: sat(48 + 22) });
+  assert.equal(windows.length, 5);
+  // Four weeks run from today through the 27 days after it.
+  assert.deepEqual(upcoming(s.schedule, sat(48 + 22)).at(-1), {
+    start: sat(48 + 21 * 24 + 20),
+    end: sat(48 + 21 * 24 + 22),
+  });
 });

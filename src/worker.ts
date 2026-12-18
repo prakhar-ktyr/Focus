@@ -139,7 +139,8 @@ function dispatch(action: Action): Promise<State> {
 
 async function dashboard() {
   const tabs = await chrome.tabs.query({ url: base + '*' }).catch(() => []);
-  const existing = tabs.find((t) => t.url === base);
+  // A blocked site's tab has become a dashboard too. Prefer a plain one.
+  const existing = tabs.find((t) => t.url === base) ?? tabs.find((t) => t.id !== undefined);
   if (!existing) return chrome.tabs.create({ url: base });
   await chrome.tabs.update(existing.id!, { active: true });
   await chrome.windows.update(existing.windowId, { focused: true });

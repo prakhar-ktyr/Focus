@@ -53,7 +53,11 @@ try {
   delete legacy.history;
   legacy.tasks.reverse();
   legacy.tasks[0].note = 'Saved before upgrade';
-  legacy.schedule.weekdays = { enabled: true, start: '10:00', end: '10:30' };
+  // Before Focus 0.5, the schedule was one set of hours for weekdays and one for weekends.
+  legacy.schedule = {
+    weekdays: { enabled: true, start: '10:00', end: '10:30' },
+    weekends: { enabled: false, start: '06:00', end: '16:00' },
+  };
   legacy.completed = 4;
   legacy.until = Date.now() + 3600_000;
   await worker.evaluate((state) => chrome.storage.local.set({ state }), legacy);
@@ -73,7 +77,17 @@ try {
   await current.locator('body.locked').waitFor();
   await current.locator('#coverage').filter({ hasText: /sites/ }).waitFor();
   const { state } = await current.evaluate(() => chrome.storage.local.get('state'));
-  assert.deepEqual(state, { ...legacy, bans: initial().bans, current: 'story', minutes: 10, history: [] });
+  assert.deepEqual(state, {
+    ...legacy,
+    bans: initial().bans,
+    current: 'story',
+    minutes: 10,
+    history: [],
+    schedule: [
+      { days: [1, 2, 3, 4, 5], dates: [], start: '10:00', end: '10:30', on: true },
+      { days: [0, 6], dates: [], start: '06:00', end: '16:00', on: false },
+    ],
+  });
   assert.equal(await current.locator('#title').innerText(), 'Rehearse a project story');
   await current.click('#bans');
   await current.click('#showApps');

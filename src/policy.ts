@@ -1,6 +1,17 @@
 import { defaultBans, domains, hasBanLists, includesSite, validateBans, type Bans } from './bans.js';
-export type Hours = { enabled: boolean; start: string; end: string };
-export type Schedule = { weekdays: Hours; weekends: Hours };
+import {
+  addDays,
+  fromLegacy,
+  prune,
+  startOfDay,
+  validateSchedule,
+  windows,
+  WEEKDAYS,
+  WEEKENDS,
+  type LegacySchedule,
+  type Schedule,
+} from './schedule.js';
+export { nextStart } from './schedule.js';
 // `spent` is the task's study time in milliseconds.
 export type Task = { id: string; title: string; note: string; url: string; video?: string; spent?: number };
 export type NewTask = Pick<Task, 'title' | 'note' | 'url'>;
@@ -16,8 +27,8 @@ export type State = {
   current?: string;
   // Only an expired lock can be removed.
   until: number;
-  // Resuming moves `started` forward by the break, so `now - started` is time
-  // studied. `counted` is the part of it already added to tasks.
+  // Resuming moves `started` and `ends` forward by the break, so `now - started`
+  // is time studied. `counted` is the part of it already added to tasks.
   session?: Session;
   extra?: { task: string; video: string };
   // The most recent session length, offered again by the dashboard and menu bar.
@@ -31,7 +42,7 @@ export type State = {
 
 // The dashboard compares this with the running worker. Chrome can serve new
 // files to a page while the previous service worker is still running.
-export const API = 5;
+export const API = 6;
 // There is no early unlock, so cap a single session to limit a mistyped length.
 export const MIN_MINUTES = 5;
 export const MAX_MINUTES = 8 * 60;
@@ -43,17 +54,18 @@ export type Action =
   | { type: 'read' | 'pause' | 'resume' | 'stop' | 'done' | 'removeVideo' | 'clearHistory' }
   | { type: 'bans'; bans: Bans }
   | { type: 'start'; minutes: number }
-  | { type: 'schedule'; schedule: Schedule }
+  | { type: 'schedule'; schedule: Schedule | LegacySchedule }
   | { type: 'add'; tasks: NewTask[] }
   | ({ type: 'edit'; id: string } & NewTask)
   | { type: 'select' | 'delete'; id: string }
   | { type: 'video'; link: string };
 
 export const initial = (): State => ({
-  schedule: {
-    weekdays: { enabled: false, start: '20:00', end: '21:30' },
-    weekends: { enabled: false, start: '06:00', end: '16:00' },
-  },
+  // Two suggestions to switch on, both off at first.
+  schedule: [
+    { days: [...WEEKDAYS], dates: [], start: '20:00', end: '21:30', on: false },
+    { days: [...WEEKENDS], dates: [], start: '06:00', end: '16:00', on: false },
+  ],
   bans: defaultBans(),
   tasks: [
     {
@@ -213,36 +225,14 @@ export function permittedVideo(state: State): string | undefined {
   return state.until && state.session && !state.session.pausedAt ? lesson(state) : undefined;
 }
 
-function at(date: Date, time: string): number {
-  const [hours, minutes] = time.split(':').map(Number);
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate(), hours, minutes).getTime();
-}
-
-export function hoursFor(schedule: Schedule, date: Date) {
-  const day = date.getDay();
-  const hours = day === 0 || day === 6 ? schedule.weekends : schedule.weekdays;
-  return hours.enabled ? { start: at(date, hours.start), end: at(date, hours.end) } : undefined;
-}
-
-export function nextStart(schedule: Schedule, now: number): number | undefined {
-  const date = new Date(now);
-  for (let i = 0; i <= 7; i++) {
-    const window = hoursFor(schedule, date);
-    if (window && window.start > now) return window.start;
-    date.setDate(date.getDate() + 1);
-  }
-}
-
 // Resolve overlaps up front so that restarting the browser cannot replenish
 // the tutorial allowance partway through a continuous protected window.
-export function endOfLock(s: State, now: number, proposedEnd = 0): number {
+// A window from yesterday can run past midnight. Only windows that start by
+// tomorrow are joined, so a schedule never commits more than that in advance.
+export function endOfLock(s: Pick<State, 'until' | 'schedule'>, now: number, proposedEnd = 0): number {
   let end = Math.max(s.until, proposedEnd);
-  const date = new Date(now);
-  for (let i = 0; i < 2; i++) {
-    const window = hoursFor(s.schedule, date);
-    if (window && window.start <= Math.max(end, now) && window.end > now) end = Math.max(end, window.end);
-    date.setDate(date.getDate() + 1);
-  }
+  for (const w of windows(s.schedule, addDays(startOfDay(now), -1), 3))
+    if (w.end > now && w.start <= Math.max(end, now)) end = Math.max(end, w.end);
   return end > now ? end : 0;
 }
 
@@ -264,9 +254,10 @@ function credit(s: State, now: number) {
 }
 
 export function advance(s: State, now: number) {
-  // A session that ran out, or outlasted its lock on a break, adds its last stretch first.
+  // A running session that ran out adds its last stretch first. A paused one
+  // waits for Resume, even after its protection ends.
   const session = s.session;
-  if (session && (s.until <= now || (session.ends <= now && !session.pausedAt))) {
+  if (session && !session.pausedAt && (session.ends <= now || s.until <= now)) {
     credit(s, now);
     delete s.session;
   }
@@ -274,29 +265,27 @@ export function advance(s: State, now: number) {
     s.until = 0;
     delete s.extra;
   }
+  s.schedule = prune(s.schedule, now);
   s.until = endOfLock(s, now);
-}
-
-function validateHours(h: Hours) {
-  const clock = /^([01]\d|2[0-3]):[0-5]\d$/;
-  if (typeof h.enabled !== 'boolean' || !clock.test(h.start) || !clock.test(h.end) || h.start >= h.end)
-    throw Error('Choose a start and a later end on the same day.');
 }
 
 // Older profiles have no ban list. Preserve any category already saved, including [].
 // They also kept the selected task first in a queue and had no session length.
-// Profiles before Focus 0.4 have no history.
-export type StoredState = Omit<State, 'bans' | 'minutes' | 'history'> & {
+// Profiles before Focus 0.4 have no history. Before 0.5, the schedule was one set
+// of hours for weekdays and one for weekends.
+export type StoredState = Omit<State, 'bans' | 'minutes' | 'history' | 'schedule'> & {
   bans?: Partial<Bans> | null;
   minutes?: number;
   history?: Finished[];
+  schedule?: Schedule | LegacySchedule;
 };
 
 function migrate(stored: StoredState): State {
-  const { bans, minutes, history, ...rest } = structuredClone(stored);
+  const { bans, minutes, history, schedule, ...rest } = structuredClone(stored);
   const defaults = defaultBans();
   const s: State = {
     ...rest,
+    schedule: Array.isArray(schedule) ? schedule : fromLegacy(schedule),
     minutes: validLength(minutes) ? minutes : 10,
     history: Array.isArray(history) ? history : [],
     bans: hasBanLists(bans)
@@ -381,11 +370,11 @@ export function update(current: StoredState, action: Action, now: number): State
       s.bans = validateBans(action.bans);
       break;
     case 'schedule':
-      validateHours(action.schedule.weekdays);
-      validateHours(action.schedule.weekends);
-      s.schedule = action.schedule;
+      // A running block keeps its end. Only later windows change.
+      s.schedule = validateSchedule(action.schedule, now);
       break;
     case 'start':
+      if (s.session?.pausedAt) throw Error('Resume or stop the paused session first.');
       if (s.session) throw Error('A session is already running.');
       if (!task) throw Error('Choose a task to start.');
       if (!validLength(action.minutes)) throw Error('Choose a length from 5 minutes to 8 hours.');
@@ -397,11 +386,14 @@ export function update(current: StoredState, action: Action, now: number): State
       if (s.session && !s.session.pausedAt) s.session.pausedAt = now;
       break;
     case 'resume':
+      // A break pauses the timer, not the protection. Resuming gives back the
+      // time that was left and keeps the ban list on for at least that long.
       if (s.session?.pausedAt) {
         const elapsed = now - s.session.pausedAt;
         s.session.started += elapsed;
-        s.session.ends = Math.min(s.until, s.session.ends + elapsed);
+        s.session.ends += elapsed;
         delete s.session.pausedAt;
+        s.until = endOfLock(s, now, s.session.ends);
       }
       break;
     case 'stop':

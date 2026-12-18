@@ -2,6 +2,7 @@ import Foundation
 
 /// The standalone helper only needs these fields. No study notes, URLs or browser history.
 struct AppPolicy: Codable, Equatable {
+    /// Focus 0.4 and earlier sent one set of hours for weekdays and one for weekends.
     struct Hours: Codable, Equatable {
         let enabled: Bool
         let start: String
@@ -11,22 +12,33 @@ struct AppPolicy: Codable, Equatable {
         let weekdays: Hours
         let weekends: Hours
     }
+    /// A scheduled block of the coming weeks, in milliseconds since 1970. Sent from Focus 0.5.
+    struct Window: Codable, Equatable {
+        let start: Double
+        let end: Double
+    }
     let apps: [String]
     let until: Double
-    let schedule: Schedule
+    let schedule: Schedule?
+    let windows: [Window]?
     let owner: Int32
 
     func end(at date: Date, calendar: Calendar = .current) -> Date? {
         var end = Date(timeIntervalSince1970: until / 1000)
-        let weekday = calendar.component(.weekday, from: date)
-        let hours = weekday == 7 || weekday == 1 ? schedule.weekends : schedule.weekdays
-        if hours.enabled {
+        let now = date.timeIntervalSince1970 * 1000
+        for window in windows ?? [] where window.start <= now && now < window.end {
+            end = max(end, Date(timeIntervalSince1970: window.end / 1000))
+        }
+        if let schedule {
+            let weekday = calendar.component(.weekday, from: date)
+            let hours = weekday == 7 || weekday == 1 ? schedule.weekends : schedule.weekdays
             func local(_ value: String) -> Date? {
                 let parts = value.split(separator: ":").compactMap { Int($0) }
                 guard parts.count == 2 else { return nil }
                 return calendar.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: date)
             }
-            if let start = local(hours.start), let stop = local(hours.end), start <= date && date < stop {
+            if hours.enabled, let start = local(hours.start), let stop = local(hours.end),
+               start <= date && date < stop {
                 end = max(end, stop)
             }
         }
@@ -34,8 +46,28 @@ struct AppPolicy: Codable, Equatable {
     }
 
     var needed: Bool {
-        !apps.isEmpty && (until > Date().timeIntervalSince1970 * 1000 ||
-                          schedule.weekdays.enabled || schedule.weekends.enabled)
+        let now = Date().timeIntervalSince1970 * 1000
+        return !apps.isEmpty && (until > now || schedule?.weekdays.enabled == true ||
+                                 schedule?.weekends.enabled == true || (windows ?? []).contains { $0.end > now })
+    }
+
+    /// When protection ends, worded as the dashboard words it: "9:30 PM", "9:30 PM tomorrow",
+    /// "Sat 9:30 PM", "Dec 28, 9:30 PM", "midnight" or "the end of Sunday".
+    static func until(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now),
+                                           to: calendar.startOfDay(for: date)).day ?? 0
+        let clock = calendar.dateComponents([.hour, .minute], from: date)
+        if days >= 1 && clock.hour == 0 && clock.minute == 0 {
+            if days == 1 { return "midnight" }
+            let last = calendar.date(byAdding: .day, value: -1, to: date) ?? date
+            return "the end of " + (days <= 7 ? last.formatted(.dateTime.weekday(.wide))
+                                              : last.formatted(.dateTime.month(.abbreviated).day()))
+        }
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if days <= 0 { return time }
+        if days == 1 { return time + " tomorrow" }
+        if days < 7 { return date.formatted(.dateTime.weekday(.abbreviated)) + " " + time }
+        return date.formatted(.dateTime.month(.abbreviated).day()) + ", " + time
     }
 
     func contains(id: String, name: String) -> Bool {

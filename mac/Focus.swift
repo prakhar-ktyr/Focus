@@ -27,7 +27,9 @@ struct Snapshot: Codable {
     let minutes: Double?
     let plannedEnd: Double?
     let apps: [String]?
+    // Weekday and weekend hours from Focus 0.4 and earlier, or the coming windows from 0.5.
     let schedule: AppPolicy.Schedule?
+    let windows: [AppPolicy.Window]?
 
     static func date(_ milliseconds: Double) -> Date {
         Date(timeIntervalSince1970: milliseconds / 1000)
@@ -56,20 +58,23 @@ final class Bridge: ObservableObject {
         if let message = try? JSONDecoder().decode([String:String].self, from: bytes) {
             if message["type"] == "pick" { chooseApp() }
             if message["type"] == "disconnect", let current = snapshot,
-               current.until <= Date().timeIntervalSince1970 * 1000, let schedule = current.schedule {
-                let policy = AppPolicy(apps: [], until: 0, schedule: schedule, owner: getpid())
+               current.until <= Date().timeIntervalSince1970 * 1000 {
+                // With no apps, the helper has nothing to enforce and quits.
+                let policy = AppPolicy(apps: [], until: 0, schedule: current.schedule, windows: current.windows,
+                                       owner: getpid())
                 launcher.update(policy) { ok in if ok { self.send("disconnected") } }
             }
             return
         }
         guard let next = try? JSONDecoder().decode(Snapshot.self, from: bytes) else { return }
         snapshot = next
-        guard let apps = next.apps, let schedule = next.schedule else {
+        guard let apps = next.apps, next.schedule != nil || next.windows != nil else {
             appStatus = "Reload the updated Chrome extension"
             send("synced", fields: ["guard":false])
             return
         }
-        let policy = AppPolicy(apps: apps, until: next.until, schedule: schedule, owner: getpid())
+        let policy = AppPolicy(apps: apps, until: next.until, schedule: next.schedule, windows: next.windows,
+                               owner: getpid())
         launcher.update(policy) { ok in
             self.appStatus = ok ? (apps.isEmpty ? "Websites only" : "App protection connected") : "App protection unavailable"
             self.send("synced", fields: ["guard":ok])
@@ -144,8 +149,10 @@ struct Panel: View {
                     Text(s.note).foregroundStyle(.secondary).lineLimit(4).fixedSize(horizontal: false, vertical: true)
                 }
                 if let session = s.session {
-                    if session.pausedAt != nil {
-                        Text("On a break").foregroundStyle(.secondary)
+                    if let pausedAt = session.pausedAt {
+                        // Resume gives back the time that was left when the break began.
+                        let left = max(1, Int(((session.ends - pausedAt) / 60000).rounded(.up)))
+                        Text("On a break · " + Self.length(left) + " left").foregroundStyle(.secondary)
                     } else {
                         Text(timerInterval: Snapshot.date(session.started)...Snapshot.date(session.ends),
                              countsDown: true).monospacedDigit().font(.title2)
@@ -179,7 +186,7 @@ struct Panel: View {
         }.padding(18).frame(width: 310).tint(Color(red: 0.08, green: 0.39, blue: 0.29))
     }
     private static func time(_ ms: Double) -> String {
-        Snapshot.date(ms).formatted(date: .omitted, time: .shortened)
+        AppPolicy.until(Snapshot.date(ms))
     }
     private static func length(_ minutes: Int) -> String {
         [minutes / 60 > 0 ? "\(minutes / 60) hr" : nil, minutes % 60 > 0 ? "\(minutes % 60) min" : nil]

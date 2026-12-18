@@ -49,6 +49,7 @@ async function blocked(url) {
   const page = await tab(url);
   await page.waitForURL(base + '#blocked');
   await page.locator('body.locked').waitFor();
+  assert.match(await page.locator('#blockedNotice').innerText(), /on your ban list\. It stays blocked until /);
   if (url === 'https://x.com/home') {
     assert.equal(await page.locator('#start').innerText(), 'Return to task →');
     await page.click('#start');
@@ -145,6 +146,10 @@ try {
   await tutorial.locator('video').waitFor();
   await page.click('#break');
   await tutorial.locator('video').waitFor({ state: 'hidden' });
+  // A break keeps the remaining time for later. The ban list stays on.
+  assert.equal(await page.locator('#clockLabel').innerText(), 'On a break');
+  assert.match(await page.locator('#promise').innerText(), /stays active until .+ Resume anytime to finish the last 3 hr/);
+  assert.equal(await page.locator('#start').innerText(), 'Resume →');
   await blocked('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
   await page.click('#start');
   await tutorial.locator('video').waitFor();
@@ -288,28 +293,42 @@ try {
     /min$/,
   );
   console.log('Study time and history, including clearing it, passed');
+  // The two suggested weekly blocks start off.
   await restarted.click('#hours');
-  await restarted.check('#weekdays');
-  await restarted.check('#weekends');
-  for (const key of ['weekdays', 'weekends']) {
-    await restarted.fill('#' + key + 'Start', '00:00');
-    await restarted.fill('#' + key + 'End', '23:59');
-  }
-  await restarted.locator('#schedule .primary').click();
-  const minute = await restarted.evaluate(() => {
-    const n = new Date();
-    return n.getHours() * 60 + n.getMinutes();
-  });
-  if (minute < 1439) {
-    await restarted.locator('body.locked').waitFor();
-    await free.locator('#feed').waitFor({ state: 'hidden' });
-    await restarted.click('#hours');
-    await restarted.uncheck('#weekdays');
-    await restarted.uncheck('#weekends');
-    await restarted.locator('#schedule .primary').click();
-    await blocked('https://reddit.com/');
-    console.log('Tasks, notes, automatic protection and schedule changes passed');
-  }
+  const blocks = restarted.locator('#blocks .block');
+  assert.equal(await blocks.count(), 2);
+  assert.match(await blocks.first().innerText(), /Weekdays[\s\S]*Off/);
+  assert.equal(await blocks.first().getByRole('switch').isChecked(), false);
+  // An all-day block for today starts protection right away, and says so before saving.
+  await restarted.click('#addBlock');
+  await restarted.click('#once');
+  assert(await restarted.locator('#saveBlock').isDisabled());
+  await restarted.locator('#calendar [aria-current="date"]').click();
+  await restarted.check('#allDay');
+  await restarted.locator('#saveBlock').filter({ hasText: 'Save and start now' }).waitFor();
+  assert.match(await restarted.locator('#blockEffect').innerText(), /starts protection now, until midnight/);
+  await restarted.click('#saveBlock');
+  await restarted.locator('#blockDialog').waitFor({ state: 'hidden' });
+  await restarted.locator('body.locked').waitFor();
+  await free.locator('#feed').waitFor({ state: 'hidden' });
+  assert.match(await blocks.nth(2).innerText(), /Today\s+All day/);
+  assert.match(await restarted.locator('#effect').innerText(), /Protection is on until midnight/);
+  // Editing shows the saved dates. Switching the block off or removing it cannot end the protection.
+  await blocks.nth(2).locator('.info').click();
+  assert.equal(await restarted.locator('#blockHeading').innerText(), 'Edit block');
+  assert.equal(await restarted.locator('#calendar [aria-pressed="true"]').count(), 1);
+  await restarted.click('#cancelBlock');
+  await blocks.nth(2).getByRole('switch').click();
+  await restarted.locator('#blocks .block.off').nth(2).waitFor();
+  restarted.once('dialog', (prompt) => prompt.accept());
+  await blocks.nth(2).locator('.remove').click();
+  await blocks.nth(2).waitFor({ state: 'detached' });
+  await restarted.keyboard.press('Escape');
+  const { state: kept } = await restarted.evaluate(() => chrome.storage.local.get('state'));
+  assert.equal(kept.schedule.length, 2);
+  assert(kept.until > Date.now());
+  await blocked('https://reddit.com/');
+  console.log('A block for today started protection that switching off or removing it could not end');
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();

@@ -398,12 +398,214 @@ input[type='checkbox'] {
   margin-right: auto;
 }
 #effect,
+#blockEffect,
 #videoInfo {
   font-size: 14px;
   color: var(--accent);
   background: var(--tint);
   border-radius: 10px;
   padding: 13px;
+}
+#effect:empty {
+  display: none;
+}
+#blocks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+#blocks:not(:empty) {
+  border-top: 1px solid var(--border);
+  margin-bottom: 14px;
+}
+.block {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0 3px 2px;
+  border-bottom: 1px solid var(--border);
+}
+.block .info {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  text-align: left;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}
+.block .info small {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.block.off .info span {
+  color: var(--muted);
+}
+.block .remove {
+  font-size: 19px;
+  font-weight: 400;
+  opacity: 0.6;
+}
+.block:hover .remove,
+.block .remove:focus-visible {
+  opacity: 1;
+}
+#noBlocks {
+  font-size: 14px;
+}
+#addBlock {
+  margin-bottom: 18px;
+}
+input[type='checkbox'][role='switch'] {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 36px;
+  height: 21px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: var(--border);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+input[role='switch']::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: light-dark(#fff, var(--muted));
+  box-shadow: 0 1px 2px #0003;
+  transition: transform 0.15s;
+}
+input[role='switch']:checked {
+  background: var(--accent);
+}
+input[role='switch']:checked::before {
+  background: var(--on);
+  transform: translateX(15px);
+}
+#blockDialog {
+  width: min(460px, 94vw);
+}
+#repeat {
+  margin-top: 18px;
+}
+#repeat button {
+  flex: 1;
+}
+.field {
+  margin-top: 18px;
+}
+.fieldHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  margin-bottom: 8px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.presets .text {
+  padding: 4px 8px;
+  font-size: 13px;
+}
+.presets [aria-pressed='true'] {
+  background: var(--tint);
+}
+.chips,
+#calendar {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+}
+.chips button,
+#calendar button {
+  padding: 9px 0;
+  border: 1px solid var(--border);
+  background: var(--card);
+  font-size: 14px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+#calendar button {
+  padding: 7px 0;
+  border-color: transparent;
+  background: var(--page);
+}
+#calendar button:disabled {
+  background: none;
+}
+#calendar [aria-current='date'] {
+  font-weight: 700;
+  border-color: var(--accent);
+}
+.chips [aria-pressed='true'],
+#calendar [aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on);
+}
+#calendar abbr {
+  text-align: center;
+  text-decoration: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+.month span {
+  font-weight: 600;
+}
+.month button {
+  padding: 2px 12px;
+  font-size: 22px;
+  line-height: 1.2;
+}
+#picked {
+  margin: 10px 0 0;
+  font-size: 13px;
+}
+.check {
+  display: flex;
+  align-items: center;
+  font-weight: 500;
+  cursor: pointer;
+}
+#timeRange {
+  justify-content: flex-start;
+  margin: 0;
+}
+#nextDay {
+  color: var(--muted);
+  font-size: 13px;
+}
+#blockEffect {
+  margin: 20px 0 16px;
+}
+#blockedNotice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 5px 8px 5px 20px;
+  border-radius: 16px;
+  background: var(--tint);
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 550;
+}
+#blockedNotice .close {
+  font-size: 20px;
 }
 #add,
 .connection,

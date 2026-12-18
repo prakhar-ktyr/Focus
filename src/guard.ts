@@ -1,4 +1,4 @@
-// Runs only on the seven restricted domains. Do not read page text or send URLs.
+// Runs only on restricted domains. Do not read page text or send URLs.
 (() => {
   const page = globalThis as typeof globalThis & { focusGuardLoaded?: boolean };
   if (page.focusGuardLoaded) return;
@@ -39,6 +39,27 @@
     ytd-watch-flexy #primary { margin:0 auto!important; max-width:1100px!important }
   `;
 
+  // As the dashboard says it: "9:30 PM", "9:30 PM tomorrow", "Sat 9:30 PM" or "the end of Sunday".
+  // Content scripts cannot import modules, so this repeats the dashboard's wording.
+  function until(when: number) {
+    const end = new Date(when);
+    const midnight = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+    const days = Math.round((midnight(end) - midnight(new Date())) / 86400000);
+    if (days >= 1 && end.getHours() === 0 && end.getMinutes() === 0) {
+      const last = new Date(end.getFullYear(), end.getMonth(), end.getDate() - 1);
+      if (days === 1) return 'midnight';
+      return (
+        'the end of ' +
+        last.toLocaleDateString([], days <= 7 ? { weekday: 'long' } : { month: 'short', day: 'numeric' })
+      );
+    }
+    const time = end.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    if (days <= 0) return time;
+    if (days === 1) return time + ' tomorrow';
+    if (days < 7) return end.toLocaleDateString([], { weekday: 'short' }) + ' ' + time;
+    return end.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ', ' + time;
+  }
+
   function render() {
     const now = Date.now();
     const allowed =
@@ -62,11 +83,7 @@
         document.querySelectorAll('audio,video').forEach((m) => (m as HTMLMediaElement).pause());
       }
     }
-    if (mode === 'blocked' && state) {
-      text.textContent =
-        'Feeds are off until ' +
-        new Date(state.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    }
+    if (mode === 'blocked' && state) text.textContent = 'Feeds are off until ' + until(state.until);
   }
 
   function sync(next: Guard | null) {

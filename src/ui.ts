@@ -1,3 +1,5 @@
+import { startLabel, untilLabel as time } from './format.js';
+import { initHours } from './hours.js';
 import { initBanList } from './list.js';
 import { openResource } from './resource.js';
 import {
@@ -16,7 +18,6 @@ import {
   validLength,
   watchURL,
   type Action,
-  type Hours,
   type State,
 } from './policy.js';
 
@@ -25,14 +26,10 @@ const input = (id: string) => el<HTMLInputElement>(id);
 const dialog = (id: string) => el<HTMLDialogElement>(id);
 const visible = (id: string, show: boolean) => (el(id).hidden = !show);
 const text = (id: string, value: string) => (el(id).textContent = value);
-const clockTime = (when: number) =>
-  new Date(when).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-// Long sessions and evening windows can end after midnight.
-function time(when: number) {
-  const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  return clockTime(when) + (new Date(when).toDateString() === tomorrow.toDateString() ? ' tomorrow' : '');
-}
+// The dialog on top, when one dialog opens another.
+const topDialog = () => [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')].at(-1);
+// A blocked website sends its tab here.
+let arrivedBlocked = location.hash === '#blocked';
 const presets = document.querySelectorAll<HTMLButtonElement>('[data-time]');
 const newTasks = el<HTMLTextAreaElement>('newTasks');
 let state: State;
@@ -50,7 +47,7 @@ let editing = '';
 function error(message: string) {
   const box = el('error');
   // Show the message next to the control that caused it.
-  const target = document.querySelector('dialog[open]') ?? document.activeElement?.closest('.card');
+  const target = topDialog() ?? document.activeElement?.closest('.card');
   if (target?.id === 'banList') target.querySelector('#choices')!.before(box);
   else if (target?.tagName === 'DIALOG') target.append(box);
   else if (target) target.after(box);
@@ -69,7 +66,7 @@ async function send(action: Action): Promise<boolean> {
     // Unpacked files can change while Chrome is still running the previous
     // service worker. Only a current worker understands these tasks and bans.
     if (result.api !== API) {
-      document.querySelector<HTMLDialogElement>('dialog[open]')?.close();
+      for (const open of document.querySelectorAll<HTMLDialogElement>('dialog[open]')) open.close();
       document.querySelector('nav')!.hidden = true;
       document.querySelector('main')!.hidden = true;
       visible('upgrade', true);
@@ -116,7 +113,6 @@ function tick() {
   // Keep the projected end time accurate even if the page was left open.
   if (displayedMinute !== Math.floor(now / 60000)) {
     render();
-    if (dialog('settings').open) preview();
     return;
   }
   const seconds = session
@@ -146,10 +142,18 @@ function render() {
   const paused = !!session?.pausedAt;
   const valid = validLength(minutes);
   const end = valid ? endOfLock(state, now, now + minutes * 60000) : 0;
-  const next = nextStart(schedule, now);
+  const next = nextStart(schedule, Math.max(now, until));
+  // The time a break keeps for later, in whole minutes.
+  const left = session
+    ? formatLength(Math.max(1, Math.ceil((session.ends - (session.pausedAt ?? now)) / 60000)))
+    : '';
   document.querySelector('main')!.hidden = false;
   document.body.classList.toggle('locked', locked);
   text('status', locked ? 'Protected until ' + time(until) : 'Protection off');
+  // The notice explains this protection only, not a later one.
+  if (!locked) arrivedBlocked = false;
+  visible('blockedNotice', arrivedBlocked);
+  text('blockedText', 'That site is on your ban list. It stays blocked until ' + time(until) + '.');
   text('label', paused ? 'On a break' : session ? 'In progress' : task ? 'Current task' : 'No tasks yet');
   text('title', task?.title ?? (session ? 'What’s next?' : 'Ready for a new task?'));
   text(
@@ -157,11 +161,12 @@ function render() {
     task
       ? task.note || 'Pick one small step to get started.'
       : session
-        ? 'Add a task below to keep going. Your timer keeps running.'
+        ? 'Add a task below to keep going.' + (paused ? '' : ' Your timer keeps running.')
         : 'Add one or more tasks below to get started.',
   );
   void coverage();
   if (dialog('settings').open) void menuStatus();
+  hours.refresh();
   text(
     'start',
     paused
@@ -177,13 +182,17 @@ function render() {
   el<HTMLButtonElement>('start').disabled = !!task && !session && !valid;
   text(
     'promise',
-    !task && !locked
-      ? 'Scheduled protection works even with an empty list.'
-      : session || !task
-        ? 'Your ban list stays active until ' + time(until) + ', including during breaks.'
-        : !valid
-          ? 'Choose a length from 5 minutes to 8 hours.'
-          : 'Starting activates your ban list until ' + time(end) + '. No early unlock.',
+    paused
+      ? locked
+        ? 'Your ban list stays active until ' + time(until) + '. Resume anytime to finish the last ' + left + '.'
+        : 'Your ban list is off during this break. Resuming turns it back on for the last ' + left + '.'
+      : !task && !locked
+        ? 'Scheduled protection works even with an empty list.'
+        : session || !task
+          ? 'Your ban list stays active until ' + time(until) + ', including during breaks.'
+          : !valid
+            ? 'Choose a length from 5 minutes to 8 hours.'
+            : 'Starting activates your ban list until ' + time(end) + '. No early unlock.',
   );
   const spent = task ? timeSpent(state, task, now) : 0;
   text('spent', formatSpent(spent) + ' studied');
@@ -193,11 +202,10 @@ function render() {
   text(
     'summary',
     next
-      ? 'Next window · ' +
-          new Date(next).toLocaleDateString([], { weekday: 'short' }) +
-          ' at ' +
-          clockTime(next)
-      : 'Automatic protection is off',
+      ? 'Next block · ' + startLabel(next)
+      : schedule.some((block) => block.on)
+        ? 'No blocks coming up'
+        : 'Automatic protection is off',
   );
   visible('edit', !!task);
   visible('durations', !!task && !session);
@@ -249,8 +257,13 @@ el('customTime').oninput = () => {
   minutes = readCustom();
   render();
 };
-for (const b of document.querySelectorAll<HTMLButtonElement>('.close'))
+for (const b of document.querySelectorAll<HTMLButtonElement>('dialog .close'))
   b.onclick = () => b.closest('dialog')!.close();
+el('dismissBlocked').onclick = () => {
+  arrivedBlocked = false;
+  history.replaceState(null, '', location.pathname);
+  render();
+};
 // An error shown in a dialog should not still be there when it opens again.
 for (const d of document.querySelectorAll('dialog'))
   d.addEventListener('close', () => {
@@ -306,9 +319,11 @@ function renderTasks() {
     'taskHint',
     !tasks.length
       ? ''
-      : state.session
-        ? 'Switch anytime. Your timer keeps running.'
-        : 'Choose any task to work on.',
+      : state.session?.pausedAt
+        ? 'Switch anytime. Your break keeps the timer paused.'
+        : state.session
+          ? 'Switch anytime. Your timer keeps running.'
+          : 'Choose any task to work on.',
   );
   const now = Date.now();
   const times = tasks.map((task) => {
@@ -480,29 +495,8 @@ el('watch').onclick = () => {
 };
 el('detach').onclick = () => send({ type: 'removeVideo' });
 
-function getHours(key: string): Hours {
-  return { enabled: input(key).checked, start: input(key + 'Start').value, end: input(key + 'End').value };
-}
-function schedule() {
-  return { weekdays: getHours('weekdays'), weekends: getHours('weekends') };
-}
-function preview() {
-  const now = Date.now();
-  const end = endOfLock({ ...state, schedule: schedule() }, now);
-  text(
-    'effect',
-    end
-      ? 'After saving, protection stays on until ' + time(end) + '. You can’t shorten a running block.'
-      : 'A protected window cannot be shortened once it begins. Choose start and end times on the same day.',
-  );
-}
+const hours = initHours(() => state, send);
 el('hours').onclick = async () => {
-  for (const [key, hours] of Object.entries(state.schedule)) {
-    input(key).checked = hours.enabled;
-    input(key + 'Start').value = hours.start;
-    input(key + 'End').value = hours.end;
-  }
-  preview();
   const incognito = await chrome.extension.isAllowedIncognitoAccess();
   text(
     'profiles',
@@ -511,12 +505,7 @@ el('hours').onclick = async () => {
       ' Other profiles and browsers have separate settings.',
   );
   await menuStatus();
-  dialog('settings').showModal();
-};
-el('schedule').oninput = preview;
-el('schedule').onsubmit = async (event) => {
-  event.preventDefault();
-  if (await send({ type: 'schedule', schedule: schedule() })) dialog('settings').close();
+  hours.open();
 };
 
 chrome.storage.onChanged.addListener((changes, area) => {

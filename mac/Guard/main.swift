@@ -66,7 +66,7 @@ final class AppGuard: NSObject, NSApplicationDelegate {
             lastStatus = ""
             return
         }
-        let detail = end.map { "Apps blocked until " + $0.formatted(date: .omitted, time: .shortened) }
+        let detail = end.map { "Apps blocked until " + AppPolicy.until($0) }
             ?? "Scheduled app protection"
         guard detail != lastStatus else { return }
         lastStatus = detail

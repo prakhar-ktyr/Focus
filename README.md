@@ -1,6 +1,6 @@
 # Focus for Mac
 
-A local study list and distraction blocker. Set protected hours or start a session of 5 minutes to 8 hours. Only websites and applications on your ban list are restricted. Stopping the timer or taking a break keeps the block in effect until its displayed end.
+A local study list and distraction blocker. Schedule protected hours or start a session of 5 minutes to 8 hours. Only websites and applications on your ban list are restricted. Nothing ends a block before its displayed end: a break pauses the timer and stopping it ends the session, but the ban list stays on.
 
 ![Focus dashboard showing the current task, session lengths and the task list](docs/study.png)
 
@@ -11,7 +11,7 @@ Use macOS 13 or newer, Xcode command line tools and Node.js 22 or newer. Run `np
 1. Open `dist/Focus.app` and click **Prepare extension**. This copies the extension into your user Library and registers the app with Google Chrome. If you move Focus.app later, repeat this step.
 2. In Chrome, open `chrome://extensions`, enable **Developer mode** and click **Load unpacked**. In Focus, click **Copy folder path**. In the file picker, press Shift-Command-G and paste the path.
 3. Pin Focus in Chrome. Open **Ban list**, review both tabs and save your choices.
-4. Open **Protected hours** and select **Connect menu bar**. Check that the dashboard shows the number of Mac app groups. Enable the schedules you want and review the end time. Both schedules start off.
+4. Open **Protected hours** and select **Connect menu bar**. Check that the dashboard shows the number of Mac app groups. Switch on the suggested blocks or add your own. Both suggestions start off.
 
 To upgrade, rebuild, click **Prepare extension** and click the circular **Reload** arrow on the Focus for Mac card in `chrome://extensions`. Review any new website permissions and reopen Focus. Connect the companion from one Chrome profile on each Mac.
 
@@ -29,11 +29,24 @@ For website filtering alone, run `npm ci` and `npm run build` and load `dist/ext
 - **Mac apps** includes named browser families such as Safari, Firefox, Brave and Edge, plus entertainment apps such as TV, YouTube, games and media players. Google Chrome remains available. Use **Choose another Mac app** to add an installed app or browser by its bundle identifier.
 - **Save ban list** applies both tabs. The list stays fixed while protection is active. An empty category has no restrictions.
 
+## Schedule protected hours
+
+**Protected hours** lists your blocks. Each block turns on your ban list automatically, even when no timer is running.
+
+- **Every week** repeats a block on the days you choose, such as Monday and Wednesday. **Weekdays**, **Weekends** and **Every day** select common sets.
+- **On dates** runs a block once on dates you pick from the calendar, such as the coming Saturday and Sunday, up to a year ahead. Past dates leave the block, and a block whose last date has passed leaves the list.
+- Choose **All day**, or a start and end time. An end time earlier than the start time falls on the next day, so a block can run overnight, such as 11 PM to 7 AM.
+- Use a block's switch to turn it off without deleting it. Select a block to edit it.
+
+The editor says when a block starts. If saving would start protection immediately, the button reads **Save and start now**. Switching on a block that would start immediately asks first. Blocks that run back to back, such as Saturday and Sunday all day, join into one continuous block. A running block cannot be shortened: switching off, editing or removing it changes later blocks only. To keep a schedule from committing you far ahead, blocks join only up to the end of the next day.
+
 ## Study
 
 Add tasks in the list under the timer. Type one per line or paste several at once. A link after a title, or a Markdown link, becomes that task's resource. A YouTube video link becomes its tutorial instead. Select any task to work on it. Switching, finishing or removing a task keeps the timer running, so you can move on before something is done. **Edit task** changes the title, link and next step. Leave a next step before you switch so you know where to pick up.
 
 Choose 10, 25, 50 or 90 minutes, 2 hours, or a custom length of up to 8 hours. Focus offers your last length again. The menu bar shows the current task, time and lock status. You can start your last session length, take a break, resume or stop the timer.
+
+**Take a break** pauses the timer and keeps your ban list on until its displayed end. **Resume** gives back the time that was left. If that runs past the displayed end, protection lasts until the session finishes. A break can outlast the protection. Resuming then turns the ban list back on for the time that was left. **Stop timer** ends the session. The ban list still stays on until its displayed end.
 
 Focus records study time for each task while a session runs and isn't paused. Each task in the list shows its total, and the current task's total updates as you study. Time is added to whichever task is current, so switching tasks splits the session between them. **History** shows your total study time, the number of tasks done, and every finished task with its time. A task you remove after studying it also stays in History, so its time still counts. History stays until you click **Clear history**. Clearing it removes finished tasks and resets tasks done. Tasks in your list keep their time.
 
@@ -44,8 +57,9 @@ With YouTube selected, add a task with a YouTube link or use **Add tutorial** to
 - Chrome filters website requests in the enabled profile and covers existing tabs. Enable incognito separately. Guest windows, other Chrome profiles and in-app browsers have separate access. The extension requests the default domains at install and additional domains individually when selected.
 - The Mac companion starts a local helper for active blocks and recurring schedules. It hides listed apps on activation and checks again once a second. Tabs and unsaved work stay intact. A window can briefly appear, and background activity such as audio or downloads can continue. This is a foreground restriction, not an OS launch ban.
 - The helper keeps enforcing saved rules when Chrome quits during the current Mac login. A shield icon appears while the Chrome companion is away. Reopen Chrome after a Mac restart or logout. **Disconnect Mac** is available outside protected windows. A user with control of the Mac can disable the extension or stop the helper.
-- Schedule times use the local clock and end on the same day. Chrome may briefly delay alarms after sleep. Removing or shortening a schedule cannot release a running block.
-- Tasks and URLs stay in Chrome. The companion receives the current task, next step, times and selected app identifiers. The helper stores only app identifiers, schedule, lock deadline and companion process ID. No cloud account, browsing history log or analytics.
+- Schedule times use the local clock. Chrome may briefly delay alarms after sleep. Removing or shortening a block cannot release a running block. The helper receives the next four weeks of scheduled blocks, so it keeps them while Chrome is closed.
+- When a banned site opens, its tab shows the dashboard with a note that the site is blocked and until when.
+- Tasks and URLs stay in Chrome. The companion receives the current task, next step, times and selected app identifiers. The helper stores only app identifiers, the scheduled times of the next four weeks, the lock deadline and the companion process ID. No cloud account, browsing history log or analytics.
 
 To uninstall, disconnect the Mac outside protected hours, remove the extension in Chrome, then delete the app and the two paths below. Removing the extension deletes its tasks.
 
@@ -54,6 +68,6 @@ To uninstall, disconnect the Mac outside protected hours, remove the extension i
 
 ## Tests
 
-- `npm test` builds TypeScript and checks the policy, migration, task parsing, list selection, study time and history.
-- Run `npx playwright install chromium` once, then `npm run test:browser`. It tests upgrading while an old background worker is running. A separate disposable extension copy with one pre-granted test host checks navigation, custom and excluded domains, open tabs, breaks, session lengths, task switching, study time, history, restarts and expiry.
+- `npm test` builds TypeScript and checks the policy, migration, schedules, breaks, task parsing, list selection, study time and history.
+- Run `npx playwright install chromium` once, then `npm run test:browser`. It tests upgrading while an old background worker is running. A separate disposable extension copy with one pre-granted test host checks navigation, custom and excluded domains, open tabs, breaks, session lengths, task switching, study time, history, scheduled blocks, restarts and expiry.
 - `npm run test:mac` builds the app, prepares the extension in a temporary profile and tests native messaging, app matching and hiding a disposable test app across Chrome exit. A menu icon may appear briefly.
