@@ -35,6 +35,8 @@ Add tasks in the list under the timer. Type one per line or paste several at onc
 
 Choose 10, 25, 50 or 90 minutes, 2 hours, or a custom length of up to 8 hours. Focus offers your last length again. The menu bar shows the current task, time and lock status. You can start your last session length, take a break, resume or stop the timer.
 
+Focus records study time for each task while a session runs and isn't paused. Each task in the list shows its total, and the current task's total updates as you study. Time is added to whichever task is current, so switching tasks splits the session between them. **History** shows your total study time, the number of tasks done, and every finished task with its time. A task you remove after studying it also stays in History, so its time still counts. History stays until you click **Clear history**. Clearing it removes finished tasks and resets tasks done. Tasks in your list keep their time.
+
 With YouTube selected, add a task with a YouTube link or use **Add tutorial** to save a video to a task in advance. Videos can be saved this way only outside protected windows. Start opens the video when the task has no other link. A task without a saved video can claim one additional video per protected window while studying. Only the current task's video plays. Its permission ends when the timer stops, pauses or ends, or when you switch tasks. Direct links open without playlist context.
 
 ## How protection works
@@ -52,6 +54,6 @@ To uninstall, disconnect the Mac outside protected hours, remove the extension i
 
 ## Tests
 
-- `npm test` builds TypeScript and checks the policy, migration, task parsing and list selection.
-- Run `npx playwright install chromium` once, then `npm run test:browser`. It tests upgrading while an old background worker is running. A separate disposable extension copy with one pre-granted test host checks navigation, custom and excluded domains, open tabs, breaks, session lengths, task switching, restarts and expiry.
+- `npm test` builds TypeScript and checks the policy, migration, task parsing, list selection, study time and history.
+- Run `npx playwright install chromium` once, then `npm run test:browser`. It tests upgrading while an old background worker is running. A separate disposable extension copy with one pre-granted test host checks navigation, custom and excluded domains, open tabs, breaks, session lengths, task switching, study time, history, restarts and expiry.
 - `npm run test:mac` builds the app, prepares the extension in a temporary profile and tests native messaging, app matching and hiding a disposable test app across Chrome exit. A menu icon may appear briefly.

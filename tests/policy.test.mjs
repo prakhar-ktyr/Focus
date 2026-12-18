@@ -11,6 +11,10 @@ import {
   studyLink,
   formatLength,
   sameState,
+  timeSpent,
+  totalStudied,
+  formatSpent,
+  MAX_HISTORY,
 } from '../dist/extension/policy.js';
 
 const sat = (hour, minute = 0) => new Date(2026, 11, 19, hour, minute).getTime();
@@ -303,4 +307,87 @@ test('a saved state read back with sorted keys is unchanged, so it is not rewrit
   assert(sameState(read(sorted(s), now), s));
   assert(!sameState(act(s, 'pause'), s));
   assert(!sameState(undefined, s));
+});
+
+const minute = 60000;
+const at = (s, action, m) => update(s, typeof action === 'string' ? { type: action } : action, sat(13, m));
+const spent = (s, id) => s.tasks.find((t) => t.id === id)?.spent ?? 0;
+
+test('study time goes to the current task without breaks and stays in history until cleared', () => {
+  let s = at(initial(), start, 0);
+  s = at(s, { type: 'select', id: 'event-loop' }, 3);
+  assert.equal(spent(s, 'two-sum'), 3 * minute);
+  s = at(at(s, 'pause', 4), 'resume', 6);
+  assert.equal(spent(s, 'event-loop'), minute);
+  // A read changes nothing. The dashboard adds the running part itself.
+  const live = update(s, { type: 'read' }, sat(13, 8));
+  assert(sameState(live, s));
+  assert.equal(timeSpent(live, live.tasks[1], sat(13, 8)), 3 * minute);
+  s = at(s, 'done', 9);
+  assert.deepEqual(s.history, [
+    {
+      id: 'event-loop',
+      title: 'Trace the JavaScript event loop',
+      spent: 4 * minute,
+      ended: sat(13, 9),
+      done: true,
+    },
+  ]);
+  // The break shortened the session to 13:10. Its last minute goes to the story.
+  s = update(s, { type: 'read' }, sat(13, 15));
+  assert.equal(s.session, undefined);
+  assert.equal(spent(s, 'story'), minute);
+  assert.equal(totalStudied(s, sat(13, 15)), 8 * minute);
+  // A removed task keeps its study time in the history. An untouched one leaves nothing.
+  s = at(s, { type: 'delete', id: 'story' }, 16);
+  s = at(s, { type: 'add', tasks: [{ title: 'Fresh', note: '', url: '' }] }, 16);
+  s = at(s, { type: 'delete', id: s.tasks.at(-1).id }, 17);
+  assert.deepEqual(
+    s.history.map(({ title, spent, done }) => [title, spent, done]),
+    [
+      ['Trace the JavaScript event loop', 4 * minute, true],
+      ['Rehearse a project story', minute, false],
+    ],
+  );
+  assert.equal(totalStudied(s, sat(13, 17)), 8 * minute);
+  s = at(s, 'clearHistory', 18);
+  assert.deepEqual([s.history, s.completed, spent(s, 'two-sum')], [[], 0, 3 * minute]);
+  assert.equal(totalStudied(s, sat(13, 18)), 3 * minute);
+});
+test('study time survives a closed browser, an expired break, older sessions and an empty list', () => {
+  assert.equal(spent(update(at(initial(), start, 0), { type: 'read' }, sat(14)), 'two-sum'), 10 * minute);
+  assert.equal(
+    spent(update(at(at(initial(), start, 0), 'pause', 5), { type: 'read' }, sat(14)), 'two-sum'),
+    5 * minute,
+  );
+  // A session started before Focus 0.4 has no count yet. Its time so far goes to the current task.
+  const old = { ...initial(), until: sat(13, 10), session: { started: sat(13), ends: sat(13, 10) } };
+  assert.equal(spent(at(old, { type: 'select', id: 'story' }, 4), 'two-sum'), 4 * minute);
+  // Time without a current task is not counted.
+  let s = at(initial(), start, 0);
+  for (const m of [1, 2, 3]) s = at(s, 'done', m);
+  s = at(s, { type: 'add', tasks: [{ title: 'Late', note: '', url: '' }] }, 5);
+  s = at(s, 'stop', 7);
+  assert.equal(s.tasks[0].spent, 2 * minute);
+  assert.equal(totalStudied(s, sat(13, 7)), 5 * minute);
+});
+test('a full history keeps the newest tasks and the total time', () => {
+  const s = initial();
+  s.history = Array.from({ length: MAX_HISTORY }, (_, i) => ({
+    id: 'h' + i,
+    title: 'Old ' + i,
+    spent: minute,
+    ended: 0,
+    done: true,
+  }));
+  const next = act(s, 'done');
+  assert.equal(next.history.length, MAX_HISTORY);
+  assert.deepEqual([next.history[0].id, next.history.at(-1).id], ['h1', 'two-sum']);
+  assert.equal(totalStudied(next, now), MAX_HISTORY * minute);
+  assert.deepEqual([0, 30000, 59999, 90 * minute].map(formatSpent), [
+    '0 min',
+    '< 1 min',
+    '< 1 min',
+    '1 hr 30 min',
+  ]);
 });

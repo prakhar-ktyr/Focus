@@ -156,10 +156,16 @@ try {
   await tutorial.locator('video').waitFor({ state: 'hidden' });
   assert.equal(await page.locator('#label').innerText(), 'IN PROGRESS');
   const { state: switched } = await page.evaluate(() => chrome.storage.local.get('state'));
-  assert.deepEqual(switched.session, running.session);
+  // The timer is untouched. Only the study time credited to tasks moves on.
+  const timer = ({ started, ends, pausedAt }) => ({ started, ends, pausedAt });
+  assert.deepEqual(timer(switched.session), timer(running.session));
+  assert(switched.session.counted > (running.session.counted ?? 0));
   await task('Two Sum').click();
   await tutorial.locator('video').waitFor();
   await page.click('#stop');
+  const studied = page.locator('#list .task', { hasText: 'Two Sum' }).locator('.spent');
+  assert.match(await studied.innerText(), /min$/);
+  assert.match(await page.locator('#spent').innerText(), /min studied$/);
   await blocked('https://m.reddit.com/');
   console.log('Exact video, task switching, SPA navigation, break, resume and early stop passed');
   // Finish a task mid-session. A slow double click must not finish the next one too.
@@ -190,6 +196,13 @@ try {
   assert.equal(await page.locator('#start').innerText(), 'Mark done ✓');
   assert.equal(await page.locator('#label').innerText(), 'IN PROGRESS');
   console.log('Finishing a task moved to its neighbour and kept the timer');
+  await page.click('#showHistory');
+  const finished = page.locator('#past li');
+  assert.equal(await finished.count(), 1);
+  assert.match(await finished.innerText(), /Rehearse a project story\s+(< )?\d+ min\s+Done today/);
+  assert.equal(await page.locator('#finished').innerText(), '1');
+  assert.match(await page.locator('#studied').innerText(), /min$/);
+  await page.keyboard.press('Escape');
   await browser.close();
   const restarted = await launch();
   assert.equal(await restarted.locator('#start').innerText(), 'Mark done ✓');
@@ -260,6 +273,21 @@ try {
   await free.goto('https://www.reddit.com/');
   await free.locator('#feed').waitFor();
   console.log('A pasted YouTube link became the task tutorial and opened on Start');
+  // Clearing the history keeps the study time of tasks still in the list.
+  await restarted.click('#showHistory');
+  assert.equal(await restarted.locator('#past li').count(), 1);
+  restarted.once('dialog', (prompt) => prompt.accept());
+  await restarted.click('#clearHistory');
+  await restarted.locator('#pastEmpty').waitFor();
+  assert.equal(await restarted.locator('#finished').innerText(), '0');
+  assert(await restarted.locator('#clearHistory').isDisabled());
+  await restarted.keyboard.press('Escape');
+  assert.equal(await restarted.locator('#complete').innerText(), '0 tasks done');
+  assert.match(
+    await restarted.locator('#list .task', { hasText: 'Two Sum' }).locator('.spent').innerText(),
+    /min$/,
+  );
+  console.log('Study time and history, including clearing it, passed');
   await restarted.click('#hours');
   await restarted.check('#weekdays');
   await restarted.check('#weekends');

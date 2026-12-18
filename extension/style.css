@@ -214,10 +214,25 @@ p {
   padding: 7px 9px;
   font-size: 14px;
 }
-#edit {
+.meta {
+  display: flex;
+  align-items: center;
   margin: 9px 0 0 -9px;
+}
+.meta:not(:has(> :not([hidden]))) {
+  display: none;
+}
+#edit {
   color: var(--muted);
   font-weight: 450;
+}
+#spent {
+  font-size: 14px;
+  color: var(--muted);
+}
+#spent:before {
+  content: '·';
+  margin-right: 9px;
 }
 #dial {
   flex: none;
@@ -439,9 +454,25 @@ h3 {
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: 1px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 12px;
   text-align: left;
   padding: 10px 14px;
+}
+.task .pick small,
+#past small {
+  grid-column: 1 / -1;
+}
+.spent {
+  grid-area: 1 / 2;
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.task .pick[aria-current='true'] .spent {
+  color: inherit;
 }
 .task .pick span {
   overflow-wrap: anywhere;
@@ -492,6 +523,60 @@ h3 {
 #addHint {
   margin: 0;
   padding: 0 36px 18px;
+}
+.stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 18px;
+}
+.stats div {
+  display: grid;
+  padding: 12px 15px;
+  border-radius: 12px;
+  background: var(--tint);
+}
+.stats strong {
+  font-size: 22px;
+  letter-spacing: -0.5px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.stats span {
+  font-size: 13px;
+  color: var(--muted);
+}
+#history > p {
+  font-size: 13px;
+}
+#past {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 46vh;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+}
+#past:empty {
+  display: none;
+}
+#past li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 12px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--border);
+}
+#past li > span:first-child {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+#past small {
+  font-size: 13px;
+  color: var(--muted);
+}
+#history > .heading:last-child {
+  margin-top: 16px;
 }
 #error {
   color: light-dark(#912d16, #ffc8ac);

@@ -5,11 +5,14 @@ import {
   currentTask,
   endOfLock,
   formatLength,
+  formatSpent,
   lesson,
   nextStart,
   parseTasks,
   sameState,
   studyLink,
+  timeSpent,
+  totalStudied,
   validLength,
   watchURL,
   type Action,
@@ -182,6 +185,9 @@ function render() {
           ? 'Choose a length from 5 minutes to 8 hours.'
           : 'Starting activates your ban list until ' + time(end) + '. No early unlock.',
   );
+  const spent = task ? timeSpent(state, task, now) : 0;
+  text('spent', formatSpent(spent) + ' studied');
+  visible('spent', spent > 0);
   text('videoLabel', lesson(state) ? 'Study tutorial' : 'Add tutorial');
   text('complete', state.completed + (state.completed === 1 ? ' task done' : ' tasks done'));
   text(
@@ -207,6 +213,7 @@ function render() {
   el('custom').setAttribute('aria-pressed', String(custom));
   renderTasks();
   if (dialog('videos').open) renderLesson();
+  if (dialog('history').open) renderHistory();
   tick();
 }
 
@@ -303,7 +310,12 @@ function renderTasks() {
         ? 'Switch anytime. Your timer keeps running.'
         : 'Choose any task to work on.',
   );
-  const key = JSON.stringify([tasks, state.current]);
+  const now = Date.now();
+  const times = tasks.map((task) => {
+    const spent = timeSpent(state, task, now);
+    return spent ? formatSpent(spent) : '';
+  });
+  const key = JSON.stringify([tasks, state.current, times]);
   if (key === listKey) return;
   listKey = key;
   const list = el('list');
@@ -312,7 +324,7 @@ function renderTasks() {
   const focused = active && list.contains(active) ? active.dataset.key : undefined;
   const index = [...list.children].findIndex((row) => active && row.contains(active));
   list.replaceChildren(
-    ...tasks.map((task) => {
+    ...tasks.map((task, i) => {
       const row = document.createElement('li');
       row.className = 'task';
       const pick = document.createElement('button');
@@ -322,6 +334,12 @@ function renderTasks() {
       const name = document.createElement('span');
       name.textContent = task.title;
       pick.append(name);
+      if (times[i]) {
+        const time = document.createElement('span');
+        time.className = 'spent';
+        time.textContent = times[i];
+        pick.append(time);
+      }
       if (task.note) {
         const note = document.createElement('small');
         note.textContent = task.note;
@@ -349,6 +367,54 @@ function renderTasks() {
     (same ?? picks[Math.min(index, picks.length - 1)] ?? newTasks).focus();
   }
 }
+
+// Finished tasks, newest first, with the time spent on each.
+function day(when: number) {
+  const date = new Date(when);
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (date.toDateString() === new Date().toDateString()) return 'today';
+  if (date.toDateString() === yesterday.toDateString()) return 'yesterday';
+  const year = date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric';
+  return 'on ' + date.toLocaleDateString([], { year, month: 'short', day: 'numeric' });
+}
+function renderHistory() {
+  const { history, completed } = state;
+  text('studied', formatSpent(totalStudied(state, Date.now())));
+  text('finished', String(completed));
+  text('finishedLabel', completed === 1 ? 'task done' : 'tasks done');
+  visible('pastEmpty', !history.length);
+  el<HTMLButtonElement>('clearHistory').disabled = !history.length && !completed;
+  const key = JSON.stringify(history);
+  if (key === el('past').dataset.key) return;
+  el('past').dataset.key = key;
+  el('past').replaceChildren(
+    ...[...history].reverse().map((item) => {
+      const row = document.createElement('li');
+      const title = document.createElement('span');
+      title.textContent = item.title;
+      const time = document.createElement('span');
+      time.className = 'spent';
+      time.textContent = formatSpent(item.spent);
+      const status = document.createElement('small');
+      status.textContent = (item.done ? 'Done ' : 'Removed ') + day(item.ended);
+      row.append(title, time, status);
+      return row;
+    }),
+  );
+}
+el('showHistory').onclick = () => {
+  renderHistory();
+  dialog('history').showModal();
+};
+el('clearHistory').onclick = () => {
+  if (
+    confirm(
+      'Clear your history? This removes finished tasks and resets tasks done. Tasks in your list keep their study time.',
+    )
+  )
+    void send({ type: 'clearHistory' });
+};
 
 function addLabel() {
   const count = parseTasks(newTasks.value).length;

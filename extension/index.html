@@ -11,6 +11,7 @@
     <header>
       <div class="brand"><span class="mark"></span>Focus</div>
       <nav hidden>
+        <button class="plain" id="showHistory">History</button>
         <button class="plain" id="bans">Ban list</button>
         <button class="outline" id="hours">Protected hours</button>
       </nav>
@@ -34,7 +35,10 @@
             <div class="kicker" id="label"></div>
             <h1 id="title"></h1>
             <p id="note"></p>
-            <button class="text" id="edit">Edit task</button>
+            <div class="meta">
+              <button class="text" id="edit">Edit task</button>
+              <span id="spent"></span>
+            </div>
           </div>
           <div id="dial" aria-hidden="true">
             <div><strong id="clock"></strong><span id="clockLabel"></span></div>
@@ -146,6 +150,23 @@
         <button id="menu" class="outline">Connect menu bar</button>
         <p id="menuHelp"></p>
       </section>
+    </dialog>
+    <dialog id="history">
+      <div class="heading">
+        <h2>History</h2>
+        <button class="close" aria-label="Close">×</button>
+      </div>
+      <div class="stats">
+        <div><strong id="studied"></strong><span>studied</span></div>
+        <div><strong id="finished"></strong><span id="finishedLabel"></span></div>
+      </div>
+      <p>Study time counts while a session runs and isn’t paused. It stays here until you clear it.</p>
+      <ul id="past"></ul>
+      <p id="pastEmpty">Tasks you finish appear here with the time you spent on them.</p>
+      <div class="heading">
+        <span></span>
+        <button class="plain" id="clearHistory">Clear history</button>
+      </div>
     </dialog>
     <dialog id="notes">
       <form id="update">

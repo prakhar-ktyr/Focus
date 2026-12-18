@@ -50,6 +50,7 @@ try {
   delete legacy.bans;
   delete legacy.current;
   delete legacy.minutes;
+  delete legacy.history;
   legacy.tasks.reverse();
   legacy.tasks[0].note = 'Saved before upgrade';
   legacy.schedule.weekdays = { enabled: true, start: '10:00', end: '10:30' };
@@ -72,7 +73,7 @@ try {
   await current.locator('body.locked').waitFor();
   await current.locator('#coverage').filter({ hasText: /sites/ }).waitFor();
   const { state } = await current.evaluate(() => chrome.storage.local.get('state'));
-  assert.deepEqual(state, { ...legacy, bans: initial().bans, current: 'story', minutes: 10 });
+  assert.deepEqual(state, { ...legacy, bans: initial().bans, current: 'story', minutes: 10, history: [] });
   assert.equal(await current.locator('#title').innerText(), 'Rehearse a project story');
   await current.click('#bans');
   await current.click('#showApps');

@@ -1,8 +1,12 @@
 import { defaultBans, domains, hasBanLists, includesSite, validateBans, type Bans } from './bans.js';
 export type Hours = { enabled: boolean; start: string; end: string };
 export type Schedule = { weekdays: Hours; weekends: Hours };
-export type Task = { id: string; title: string; note: string; url: string; video?: string };
+// `spent` is the task's study time in milliseconds.
+export type Task = { id: string; title: string; note: string; url: string; video?: string; spent?: number };
 export type NewTask = Pick<Task, 'title' | 'note' | 'url'>;
+// A task that left the list: finished, or removed after some study time.
+export type Finished = { id: string; title: string; spent: number; ended: number; done: boolean };
+type Session = { started: number; ends: number; pausedAt?: number; counted?: number };
 export type State = {
   schedule: Schedule;
   bans: Bans;
@@ -12,24 +16,31 @@ export type State = {
   current?: string;
   // Only an expired lock can be removed.
   until: number;
-  session?: { started: number; ends: number; pausedAt?: number };
+  // Resuming moves `started` forward by the break, so `now - started` is time
+  // studied. `counted` is the part of it already added to tasks.
+  session?: Session;
   extra?: { task: string; video: string };
   // The most recent session length, offered again by the dashboard and menu bar.
   minutes: number;
   completed: number;
+  // Kept until the user clears it, oldest first.
+  history: Finished[];
+  // Study time of the oldest history entries dropped beyond MAX_HISTORY.
+  earlier?: number;
 };
 
 // The dashboard compares this with the running worker. Chrome can serve new
 // files to a page while the previous service worker is still running.
-export const API = 4;
+export const API = 5;
 // There is no early unlock, so cap a single session to limit a mistyped length.
 export const MIN_MINUTES = 5;
 export const MAX_MINUTES = 8 * 60;
 export const MAX_ADD = 100;
 export const MAX_TASKS = 500;
+export const MAX_HISTORY = 1000;
 
 export type Action =
-  | { type: 'read' | 'pause' | 'resume' | 'stop' | 'done' | 'removeVideo' }
+  | { type: 'read' | 'pause' | 'resume' | 'stop' | 'done' | 'removeVideo' | 'clearHistory' }
   | { type: 'bans'; bans: Bans }
   | { type: 'start'; minutes: number }
   | { type: 'schedule'; schedule: Schedule }
@@ -68,6 +79,7 @@ export const initial = (): State => ({
   until: 0,
   minutes: 10,
   completed: 0,
+  history: [],
 });
 
 function youTubeID(url: URL): string | undefined {
@@ -180,6 +192,23 @@ export function studyLink(state: State): string {
   return currentTask(state)?.url || (video ? watchURL(video) : '');
 }
 
+// A task's study time, including the running session's part not yet added to it.
+export function timeSpent(state: State, task: Task, now: number): number {
+  const session = state.session;
+  const running = session && task.id === state.current ? studied(session, now) - (session.counted ?? 0) : 0;
+  return (task.spent ?? 0) + Math.max(0, running);
+}
+
+export const totalStudied = (state: State, now: number) =>
+  state.tasks.reduce((sum, task) => sum + timeSpent(state, task, now), 0) +
+  state.history.reduce((sum, item) => sum + item.spent, 0) +
+  (state.earlier ?? 0);
+
+export function formatSpent(ms: number): string {
+  const minutes = Math.floor(ms / 60000);
+  return minutes ? formatLength(minutes) : ms > 0 ? '< 1 min' : '0 min';
+}
+
 export function permittedVideo(state: State): string | undefined {
   return state.until && state.session && !state.session.pausedAt ? lesson(state) : undefined;
 }
@@ -217,14 +246,35 @@ export function endOfLock(s: State, now: number, proposedEnd = 0): number {
   return end > now ? end : 0;
 }
 
+// Study time is the unpaused part of a session, up to its end.
+function studied(session: Session, now: number) {
+  return Math.max(0, Math.min(now, session.ends, session.pausedAt ?? now) - session.started);
+}
+
+// Add the time studied since the last change to the task that was current then.
+function credit(s: State, now: number) {
+  const session = s.session;
+  if (!session) return;
+  const total = studied(session, now);
+  const counted = session.counted ?? 0;
+  if (total <= counted) return;
+  const task = currentTask(s);
+  if (task) task.spent = (task.spent ?? 0) + total - counted;
+  session.counted = total;
+}
+
 export function advance(s: State, now: number) {
+  // A session that ran out, or outlasted its lock on a break, adds its last stretch first.
+  const session = s.session;
+  if (session && (s.until <= now || (session.ends <= now && !session.pausedAt))) {
+    credit(s, now);
+    delete s.session;
+  }
   if (s.until <= now) {
     s.until = 0;
     delete s.extra;
-    delete s.session;
   }
   s.until = endOfLock(s, now);
-  if (s.session && s.session.ends <= now && !s.session.pausedAt) delete s.session;
 }
 
 function validateHours(h: Hours) {
@@ -235,14 +285,20 @@ function validateHours(h: Hours) {
 
 // Older profiles have no ban list. Preserve any category already saved, including [].
 // They also kept the selected task first in a queue and had no session length.
-export type StoredState = Omit<State, 'bans' | 'minutes'> & { bans?: Partial<Bans> | null; minutes?: number };
+// Profiles before Focus 0.4 have no history.
+export type StoredState = Omit<State, 'bans' | 'minutes' | 'history'> & {
+  bans?: Partial<Bans> | null;
+  minutes?: number;
+  history?: Finished[];
+};
 
 function migrate(stored: StoredState): State {
-  const { bans, minutes, ...rest } = structuredClone(stored);
+  const { bans, minutes, history, ...rest } = structuredClone(stored);
   const defaults = defaultBans();
   const s: State = {
     ...rest,
     minutes: validLength(minutes) ? minutes : 10,
+    history: Array.isArray(history) ? history : [],
     bans: hasBanLists(bans)
       ? bans
       : {
@@ -293,10 +349,17 @@ function checkTask(input: NewTask, s: State, saved?: string): Omit<Task, 'id'> {
 }
 
 // Removing the current task selects its neighbour, so a running session carries on.
-function remove(s: State, id: string) {
+// A finished task, or a removed one with study time, moves to the history.
+function remove(s: State, id: string, done: boolean, now: number) {
   const index = s.tasks.findIndex((t) => t.id === id);
   if (index < 0) throw Error('That task is no longer in your list.');
-  s.tasks.splice(index, 1);
+  const [task] = s.tasks.splice(index, 1);
+  if (done || task.spent) {
+    s.history.push({ id, title: task.title, spent: task.spent ?? 0, ended: now, done });
+    for (const old of s.history.splice(0, s.history.length - MAX_HISTORY))
+      if (old.spent) s.earlier = (s.earlier ?? 0) + old.spent;
+  }
+  if (done) s.completed++;
   if (s.current !== id) return;
   const next = s.tasks[index] ?? s.tasks[index - 1];
   if (next) s.current = next.id;
@@ -306,6 +369,9 @@ function remove(s: State, id: string) {
 export function update(current: StoredState, action: Action, now: number): State {
   const s = migrate(current);
   advance(s, now);
+  // A read changes nothing, or every dashboard refresh would save the state again.
+  // Other actions first add the time studied so far to the task that was current.
+  if (action.type !== 'read') credit(s, now);
   const task = currentTask(s);
   switch (action.type) {
     case 'read':
@@ -342,13 +408,15 @@ export function update(current: StoredState, action: Action, now: number): State
       delete s.session;
       break;
     case 'done':
-      if (task) {
-        remove(s, task.id);
-        s.completed++;
-      }
+      if (task) remove(s, task.id, true, now);
       break;
     case 'delete':
-      remove(s, action.id);
+      remove(s, action.id, false, now);
+      break;
+    case 'clearHistory':
+      s.history = [];
+      delete s.earlier;
+      s.completed = 0;
       break;
     case 'select':
       if (!s.tasks.some((t) => t.id === action.id)) throw Error('That task is no longer in your list.');
