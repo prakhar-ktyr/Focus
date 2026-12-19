@@ -166,7 +166,7 @@ struct Panel: View {
                     }
                 } else if !s.title.isEmpty {
                     let minutes = Int(s.minutes ?? 10)
-                    Text("Starting locks the ban list until " + Self.time(s.plannedEnd ?? s.proposedEnd) + ". No early unlock.")
+                    Text(Self.promise(until: s.until, end: s.plannedEnd ?? s.proposedEnd))
                         .font(.caption).foregroundStyle(.secondary)
                     Button { bridge.send("start", fields: ["minutes": minutes]) } label: {
                         Text("Start " + Self.length(minutes)).frame(maxWidth: .infinity)
@@ -187,6 +187,17 @@ struct Panel: View {
     }
     private static func time(_ ms: Double) -> String {
         AppPolicy.until(Snapshot.date(ms))
+    }
+    // What pressing Start means for the ban list, given where a session would end.
+    private static func promise(until: Double, end: Double) -> String {
+        guard until > Date().timeIntervalSince1970 * 1000 else {
+            return "Starting locks the ban list until " + time(end) + ". No early unlock."
+        }
+        // Protection that is already on can outlast the session, such as an all-day block.
+        if (end / 60000).rounded(.down) <= (until / 60000).rounded(.down) {
+            return "Protection is already on until " + time(until) + ", so starting only runs the timer."
+        }
+        return "Starting extends protection to " + time(end) + ". No early unlock."
     }
     private static func length(_ minutes: Int) -> String {
         [minutes / 60 > 0 ? "\(minutes / 60) hr" : nil, minutes % 60 > 0 ? "\(minutes % 60) min" : nil]

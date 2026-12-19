@@ -213,6 +213,20 @@ try {
   assert.equal(await restarted.locator('#start').innerText(), 'Mark done ✓');
   await restarted.click('#stop');
   await restarted.locator('#start').filter({ hasText: 'Start 25 min →' }).waitFor();
+  // Start says whether it extends the protection that is on or only runs the timer.
+  for (const [minutes, expected] of [
+    [5, /^Starting extends protection to .+\. No early unlock\.$/],
+    [60, /^Protection is already on until .+, so starting only runs the timer\.$/],
+  ]) {
+    await browser.serviceWorkers()[0].evaluate(async (left) => {
+      const { state } = await chrome.storage.local.get('state');
+      state.until = Date.now() + left;
+      await chrome.storage.local.set({ state });
+    }, minutes * 60000);
+    await restarted.reload();
+    await restarted.locator('#start').filter({ hasText: 'Start 25 min →' }).waitFor();
+    assert.match(await restarted.locator('#promise').innerText(), expected);
+  }
   await blocked('https://x.com/');
   console.log('Restart preserved active protection');
   const worker = browser.serviceWorkers()[0];

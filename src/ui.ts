@@ -180,20 +180,24 @@ function render() {
             : 'Mark done ✓',
   );
   el<HTMLButtonElement>('start').disabled = !!task && !session && !valid;
-  text(
-    'promise',
-    paused
-      ? locked
-        ? 'Your ban list stays active until ' + time(until) + '. Resume anytime to finish the last ' + left + '.'
-        : 'Your ban list is off during this break. Resuming turns it back on for the last ' + left + '.'
-      : !task && !locked
-        ? 'Scheduled protection works even with an empty list.'
-        : session || !task
-          ? 'Your ban list stays active until ' + time(until) + ', including during breaks.'
-          : !valid
-            ? 'Choose a length from 5 minutes to 8 hours.'
-            : 'Starting activates your ban list until ' + time(end) + '. No early unlock.',
-  );
+  // What the session, or pressing Start, means for the ban list.
+  let promise: string;
+  if (paused)
+    promise = locked
+      ? 'Your ban list stays active until ' + time(until) + '. Resume anytime to finish the last ' + left + '.'
+      : 'Your ban list is off during this break. Resuming turns it back on for the last ' + left + '.';
+  else if (session) promise = 'Your ban list stays active until ' + time(until) + ', including during breaks.';
+  else if (!task)
+    promise = locked
+      ? 'Your ban list is on until ' + time(until) + '.'
+      : 'Scheduled protection works even with an empty list.';
+  else if (!valid) promise = 'Choose a length from 5 minutes to 8 hours.';
+  else if (!locked) promise = 'Starting activates your ban list until ' + time(end) + '. No early unlock.';
+  // Protection that is already on can outlast the session, such as an all-day block.
+  else if (Math.floor(end / 60000) <= Math.floor(until / 60000))
+    promise = 'Protection is already on until ' + time(until) + ', so starting only runs the timer.';
+  else promise = 'Starting extends protection to ' + time(end) + '. No early unlock.';
+  text('promise', promise);
   const spent = task ? timeSpent(state, task, now) : 0;
   text('spent', formatSpent(spent) + ' studied');
   visible('spent', spent > 0);
