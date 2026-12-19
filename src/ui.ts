@@ -9,7 +9,7 @@ import {
   formatLength,
   formatSpent,
   lesson,
-  nextStart,
+  nextBlock,
   parseTasks,
   sameState,
   studyLink,
@@ -142,7 +142,7 @@ function render() {
   const paused = !!session?.pausedAt;
   const valid = validLength(minutes);
   const end = valid ? endOfLock(state, now, now + minutes * 60000) : 0;
-  const next = nextStart(schedule, Math.max(now, until));
+  const next = nextBlock(state, now);
   // The time a break keeps for later, in whole minutes.
   const left = session
     ? formatLength(Math.max(1, Math.ceil((session.ends - (session.pausedAt ?? now)) / 60000)))

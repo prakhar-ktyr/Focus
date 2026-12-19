@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   initial,
   update,
+  nextBlock,
   nextStart,
   videoID,
   lesson,
@@ -16,7 +17,7 @@ import {
   formatSpent,
   MAX_HISTORY,
 } from '../dist/extension/policy.js';
-import { ALL_DAY, upcoming } from '../dist/extension/schedule.js';
+import { ALL_DAY, continuesUntil, upcoming } from '../dist/extension/schedule.js';
 
 const sat = (hour, minute = 0) => new Date(2026, 11, 19, hour, minute).getTime();
 const now = sat(13, 40);
@@ -439,6 +440,24 @@ test('all-day blocks on consecutive days protect until the end of the last one',
   const removed = update(always, { type: 'schedule', schedule: [] }, sat(14));
   assert.equal(removed.until, sat(48));
   assert.equal(read(removed, sat(48)).until, 0);
+});
+test('back-to-back blocks carry protection on, and one that starts as it ends is next', () => {
+  // Every day, all day, never stops while it is on.
+  const always = [block({ days: everyDay, ...ALL_DAY })];
+  assert.equal(continuesUntil(always, sat(48)), Infinity);
+  // From the end of Tuesday, weekdays run on to the end of Friday, and dates to the last one.
+  assert.equal(continuesUntil([block({ days: [1, 2, 3, 4, 5], ...ALL_DAY })], sat(96)), sat(168));
+  const dates = ['2026-12-19', '2026-12-20', '2026-12-21', '2026-12-22', '2026-12-23'];
+  assert.equal(continuesUntil([block({ dates, ...ALL_DAY })], sat(48)), sat(120));
+  // Nothing follows a weekend, or an evening block before the next evening.
+  assert.equal(continuesUntil([block({ days: [0, 6], ...ALL_DAY })], sat(48)), 0);
+  assert.equal(continuesUntil([block({ days: everyDay, start: '20:00', end: '21:30' })], sat(21, 30)), 0);
+  // Monday's block starts just as the protection until the end of Sunday ends.
+  const locked = read(planned(...always), sat(13));
+  assert.equal(locked.until, sat(48));
+  assert.equal(nextBlock(locked, sat(13)), sat(48));
+  assert.equal(nextStart(locked.schedule, sat(48)), sat(72));
+  assert.equal(nextBlock(planned(block({ days: [1, 2, 3, 4, 5], ...ALL_DAY })), sat(13)), sat(48));
 });
 test('overnight blocks continue past midnight', () => {
   const s = planned(block({ days: everyDay, start: '23:00', end: '07:00' }));

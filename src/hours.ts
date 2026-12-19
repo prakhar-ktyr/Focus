@@ -1,8 +1,9 @@
 import { dateLabel, hourLabel, list, startLabel, untilLabel } from './format.js';
-import { endOfLock, sameState, type Action, type State } from './policy.js';
+import { endOfLock, nextBlock, sameState, type Action, type State } from './policy.js';
 import {
   ALL_DAY,
   addDays,
+  continuesUntil,
   dateKey,
   isAllDay,
   MAX_BLOCKS,
@@ -95,11 +96,27 @@ function startsNow(schedule: Block[]) {
   return end > endOfLock(s, now) ? end : 0;
 }
 
+// How back-to-back blocks carry protection on after `end`, as a sentence, or ''.
+// Every day all day never stops: each day that starts locks in the next.
+function afterwards(schedule: Block[], end: number, block: string) {
+  const until = continuesUntil(schedule, end);
+  if (!until) return '';
+  return (
+    ' While ' +
+    block +
+    ' stays on, protection ' +
+    (until === Infinity
+      ? 'never ends: each new day locks in the next.'
+      : 'then continues until ' + untilLabel(until) + '.')
+  );
+}
+
 async function save(schedule: Block[], confirmed = false) {
   const end = startsNow(schedule);
   if (end && !confirmed) {
     const lead = current().until > Date.now() ? 'This extends protection to ' : 'This starts protection now, until ';
-    if (!confirm(lead + untilLabel(end) + '. A running block can’t be shortened. Continue?')) return false;
+    const more = afterwards(schedule, end, 'the block');
+    if (!confirm(lead + untilLabel(end) + '.' + more + ' A running block can’t be shortened. Continue?')) return false;
   }
   return send({ type: 'schedule', schedule });
 }
@@ -157,7 +174,7 @@ function renderList() {
   rebuild(get('blocks'), s.schedule.map(row));
   get('noBlocks').hidden = !!s.schedule.length;
   get<HTMLButtonElement>('addBlock').disabled = s.schedule.length >= MAX_BLOCKS;
-  const next = nextStart(s.schedule, Math.max(now, s.until));
+  const next = nextBlock(s, now);
   text(
     'effect',
     (s.until > now
@@ -292,7 +309,8 @@ function renderEditor() {
     return;
   }
   const now = Date.now();
-  const end = on ? startsNow(withEdited(block)) : 0;
+  const schedule = withEdited(block);
+  const end = on ? startsNow(schedule) : 0;
   // When this block runs, even if it is switched off.
   const probe = [{ ...block, on: true }];
   const next = nextStart(probe, now);
@@ -309,7 +327,8 @@ function renderEditor() {
         : end
           ? (current().until > now ? 'Saving extends protection to ' : 'Saving starts protection now, until ') +
             untilLabel(end) +
-            '. It can’t be shortened once it starts.'
+            '. It can’t be shortened once it starts.' +
+            afterwards(schedule, end, 'this block')
           : running
             ? 'It is already covered by the protection that runs until ' + untilLabel(current().until) + '.'
             : 'It starts ' + startLabel(next!) + (isAllDay(block) ? ' and runs all day.' : '.'),

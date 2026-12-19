@@ -2,6 +2,7 @@ import { defaultBans, domains, hasBanLists, includesSite, validateBans, type Ban
 import {
   addDays,
   fromLegacy,
+  nextStart,
   prune,
   startOfDay,
   validateSchedule,
@@ -234,6 +235,12 @@ export function endOfLock(s: Pick<State, 'until' | 'schedule'>, now: number, pro
   for (const w of windows(s.schedule, addDays(startOfDay(now), -1), 3))
     if (w.end > now && w.start <= Math.max(end, now)) end = Math.max(end, w.end);
   return end > now ? end : 0;
+}
+
+// The next block to start once protection ends. One that starts just as it ends
+// counts, as the next day's all-day block does at midnight.
+export function nextBlock(s: Pick<State, 'until' | 'schedule'>, now: number) {
+  return nextStart(s.schedule, Math.max(now, s.until - 1));
 }
 
 // Study time is the unpaused part of a session, up to its end.

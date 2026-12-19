@@ -89,6 +89,14 @@ export function upcoming(schedule: Schedule, now: number, days = HELPER_DAYS): W
   return joined;
 }
 
+// Where back-to-back blocks carry protection on from `end` without a break: the end
+// of that run, Infinity when it never stops, as every day all day does, or 0.
+export function continuesUntil(schedule: Schedule, end: number): number {
+  const run = upcoming(schedule, end, MAX_DAYS_AHEAD + 1).find((w) => w.start <= end);
+  if (!run || run.end <= end) return 0;
+  return run.end > addDays(startOfDay(end), MAX_DAYS_AHEAD).getTime() ? Infinity : run.end;
+}
+
 // Drop the dates whose window has ended, and one-time blocks with none left.
 export function prune(schedule: Schedule, now: number): Schedule {
   return schedule.flatMap((block) => {

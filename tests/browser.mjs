@@ -327,6 +327,15 @@ try {
   await free.locator('#feed').waitFor({ state: 'hidden' });
   assert.match(await blocks.nth(2).innerText(), /Today\s+All day/);
   assert.match(await restarted.locator('#effect').innerText(), /Protection is on until midnight/);
+  // Every day, all day, would extend protection through tomorrow and then never let it end.
+  await restarted.click('#addBlock');
+  await restarted.click('[data-days="0,1,2,3,4,5,6"]');
+  await restarted.check('#allDay');
+  assert.match(
+    await restarted.locator('#blockEffect').innerText(),
+    /^Saving extends protection to .+\. It can’t be shortened once it starts\. While this block stays on, protection never ends/,
+  );
+  await restarted.click('#cancelBlock');
   // Editing shows the saved dates. Switching the block off or removing it cannot end the protection.
   await blocks.nth(2).locator('.info').click();
   assert.equal(await restarted.locator('#blockHeading').innerText(), 'Edit block');
