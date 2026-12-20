@@ -43,16 +43,30 @@ function rules(state: State): chrome.declarativeNetRequest.Rule[] {
   ];
   const video = permittedVideo(state);
   if (video)
-    result.push({
-      id: 3,
-      priority: 2,
-      action: { type: type.ALLOW },
-      condition: {
-        regexFilter: '^https://www[.]youtube[.]com/watch[?]v=' + video + '$',
-        isUrlFilterCaseSensitive: true,
-        resourceTypes: [resource.MAIN_FRAME],
+    result.push(
+      {
+        id: 3,
+        priority: 2,
+        action: { type: type.ALLOW },
+        condition: {
+          regexFilter: '^https://www[.]youtube[.]com/watch[?]v=' + video + '$',
+          isUrlFilterCaseSensitive: true,
+          resourceTypes: [resource.MAIN_FRAME],
+        },
       },
-    });
+      // Links in the lesson's description open through YouTube's redirect page. It
+      // only forwards to them, and the ban list still applies where they lead.
+      {
+        id: 4,
+        priority: 2,
+        action: { type: type.ALLOW },
+        condition: {
+          regexFilter: '^https://www[.]youtube[.]com/redirect[?]',
+          isUrlFilterCaseSensitive: true,
+          resourceTypes: [resource.MAIN_FRAME],
+        },
+      },
+    );
   return result;
 }
 
@@ -107,7 +121,7 @@ async function enforce(state: State, now: number) {
   const guard = guardState(state, now);
   const key = JSON.stringify(guard);
   if (key !== lastGuard) {
-    await dnr.updateDynamicRules({ removeRuleIds: [1, 2, 3], addRules: rules(state) });
+    await dnr.updateDynamicRules({ removeRuleIds: [1, 2, 3, 4], addRules: rules(state) });
     await chrome.action.setBadgeText({ text: state.until ? 'ON' : '' });
     await chrome.action.setBadgeBackgroundColor({ color: '#17624b' });
     await chrome.storage.session.set({ guard });

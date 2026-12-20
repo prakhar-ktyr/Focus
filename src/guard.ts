@@ -4,7 +4,7 @@
   if (page.focusGuardLoaded) return;
   page.focusGuardLoaded = true;
   // `lasts` is when protection really ends, or -1 while blocks keep it on with no end.
-  // Workers before Focus 0.6 sent only `until`.
+  // Older workers sent only `until`.
   type Guard = { sites: string[]; until: number; lasts?: number; lesson: string; ends?: number };
   let state: Guard | undefined;
   let mode = '';
@@ -30,10 +30,15 @@
   shadow.append(box);
   cover.style.cssText =
     'all:initial!important;display:grid!important;place-items:center!important;position:fixed!important;inset:0!important;z-index:2147483647!important;background:#f6f6ef!important;text-align:center!important';
+  // A lesson keeps its title and description, where tutorials often put links. Below the
+  // video, the channel and its buttons, comments, shelves and the cards under the
+  // description, such as the channel's other videos, stay hidden.
   const studyCSS = `
     ytd-masthead, #masthead-container, #secondary, #comments, ytd-comments,
     ytd-watch-next-secondary-results-renderer, ytd-reel-shelf-renderer,
-    #related, #chat, #playlist, ytd-mini-guide-renderer, #guide, #meta, #below,
+    #related, #chat, #playlist, ytd-mini-guide-renderer, #guide,
+    #below > :not(ytd-watch-metadata), ytd-watch-metadata #above-the-fold > :not(#title, #bottom-row),
+    ytd-structured-description-content-renderer #items > :not(ytd-expandable-video-description-body-renderer),
     .ytp-endscreen-content, .ytp-ce-element, .ytp-cards-button, .ytp-next-button,
     .ytp-prev-button, .ytp-autonav-toggle-button-container, .ytp-pause-overlay,
     .ytp-suggestion-set, .ytp-autonav-endscreen-countdown-container, .ytp-modern-videowall-still
@@ -64,8 +69,14 @@
 
   function render() {
     const now = Date.now();
+    // Links in a lesson's description open through YouTube's redirect page, which can ask
+    // before it leaves YouTube.
+    const leaving = location.origin + location.pathname === 'https://www.youtube.com/redirect';
     const allowed =
-      state?.lesson && location.href === state.lesson && (state.ends ?? 0) > now && window === top;
+      !!state?.lesson &&
+      (location.href === state.lesson || leaving) &&
+      (state.ends ?? 0) > now &&
+      window === top;
     const hostname = location.hostname.toLowerCase().replace(/[.]$/, '');
     const listed = state?.sites.some((d) => hostname === d || hostname.endsWith('.' + d));
     const end = state?.lasts ?? state?.until ?? 0;

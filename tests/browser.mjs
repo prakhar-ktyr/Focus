@@ -12,6 +12,41 @@ const manifest = JSON.parse(await readFile(join(path, 'manifest.json'), 'utf8'))
 manifest.host_permissions.push('*://*.custom.example.org/*');
 await writeFile(join(path, 'manifest.json'), JSON.stringify(manifest));
 const base = 'chrome-extension://ofcanglkccdnofcfpjdflfjoheikglec/index.html';
+const html = (body) => '<!doctype html><html><body>' + body + '</body></html>';
+const fixture = '<div id="feed">Fixture</div><div id="related">Related videos</div><video controls></video>';
+// The parts of a YouTube watch page that a lesson keeps or hides.
+const watch = `
+  <ytd-masthead>Search YouTube</ytd-masthead>
+  <ytd-watch-flexy><div id="columns">
+    <div id="primary">
+      <div id="player">
+        <video controls></video>
+        <div class="ytp-heat-map-container">Most replayed</div>
+        <div class="ytp-ce-element">Another video</div>
+      </div>
+      <div id="below">
+        <ytd-watch-metadata><div id="above-the-fold">
+          <div id="title"><h1>Lesson title</h1></div>
+          <div id="top-row"><div id="owner">Channel</div><div id="actions">Like</div></div>
+          <div id="bottom-row"><div id="description">
+            <a id="notes" target="_blank"
+              href="/redirect?event=video_description&q=https%3A%2F%2Fexample.org%2Fnotes">Notes</a>
+            <ytd-structured-description-content-renderer><div id="items">
+              <ytd-expandable-video-description-body-renderer>Description</ytd-expandable-video-description-body-renderer>
+              <ytd-video-description-infocards-section-renderer>More videos</ytd-video-description-infocards-section-renderer>
+            </div></ytd-structured-description-content-renderer>
+          </div></div>
+        </div></ytd-watch-metadata>
+        <div id="merch-shelf">Merch</div>
+        <ytd-comments id="comments">Comments</ytd-comments>
+      </div>
+    </div>
+    <div id="secondary"><div id="related">Related videos</div></div>
+  </div></ytd-watch-flexy>`;
+const leaving = (to) =>
+  '<ytd-masthead>Search YouTube</ytd-masthead><p id="leave">Leave YouTube?</p><a id="go" href="' +
+  to +
+  '">Go to site</a>';
 const errors = [];
 let browser;
 async function launch() {
@@ -29,12 +64,20 @@ async function launch() {
   browser.setDefaultTimeout(5000);
   browser.on('weberror', (error) => errors.push(error.error().message));
   // No live account or requests to any site. DNR runs before these responses.
-  await browser.route(/^https?:/, (route) =>
-    route.fulfill({
-      contentType: 'text/html',
-      body: '<!doctype html><html><body><div id="feed">Fixture</div><div id="related">Related videos</div><video controls></video></body></html>',
-    }),
-  );
+  await browser.route(/^https?:/, (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin + url.pathname === 'https://www.youtube.com/redirect') {
+      // YouTube forwards a description link at once, or asks first without a valid token.
+      // Playwright routes only the first address of a redirect, so a page that loads
+      // after one fails to resolve. One that Focus blocks never gets that far.
+      const to = url.searchParams.get('q');
+      if (url.searchParams.has('redir_token'))
+        return route.fulfill({ status: 302, headers: { location: to } });
+      return route.fulfill({ contentType: 'text/html', body: html(leaving(to)) });
+    }
+    const watching = url.origin + url.pathname === 'https://www.youtube.com/watch';
+    return route.fulfill({ contentType: 'text/html', body: html(watching ? watch : fixture) });
+  });
   const page = await browser.newPage();
   await page.goto(base);
   await page.locator('#start').waitFor();
@@ -154,6 +197,41 @@ try {
   await tutorial.locator('video').waitFor();
   assert.equal(tutorial.url(), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
   await tutorial.locator('#related').waitFor({ state: 'hidden' });
+  // A lesson keeps its title, description and the player's Most replayed graph.
+  for (const kept of [
+    '#title',
+    '#description',
+    'ytd-expandable-video-description-body-renderer',
+    '.ytp-heat-map-container',
+  ])
+    assert(await tutorial.locator(kept).isVisible(), kept + ' is hidden');
+  for (const gone of [
+    'ytd-masthead',
+    '#top-row',
+    'ytd-video-description-infocards-section-renderer',
+    '#merch-shelf',
+    '#comments',
+    '.ytp-ce-element',
+  ])
+    assert(await tutorial.locator(gone).isHidden(), gone + ' is shown');
+  // Its links open through YouTube's redirect page, which can ask first. The ban list
+  // still applies where they lead.
+  const linked = browser.waitForEvent('page');
+  await tutorial.click('#notes');
+  const leave = await linked;
+  await leave.waitForLoadState();
+  assert.match(leave.url(), /^https:\/\/www\.youtube\.com\/redirect\?/);
+  // Hidden only once the lesson's page rules apply, as a cover would hide the question too.
+  await leave.locator('ytd-masthead').waitFor({ state: 'hidden' });
+  assert(await leave.locator('#leave').isVisible(), 'the redirect page is covered');
+  await leave.click('#go');
+  await leave.waitForURL('https://example.org/notes');
+  await leave.locator('#feed').waitFor();
+  await leave.close();
+  await blocked(
+    'https://www.youtube.com/redirect?event=video_description&redir_token=t&q=https%3A%2F%2Fx.com%2F',
+  );
+  console.log('A lesson shows its title and description, and their links open');
   await tutorial.evaluate(() => history.pushState({}, '', '/shorts/dQw4w9WgXcQ'));
   await tutorial.locator('video').waitFor({ state: 'hidden' });
   await tutorial.evaluate(() => history.back());
@@ -170,6 +248,9 @@ try {
   // Take a break disappears, so keyboard focus moves to Resume.
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'start');
   await blocked('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+  await blocked(
+    'https://www.youtube.com/redirect?event=video_description&redir_token=t&q=https%3A%2F%2Fexample.org%2F',
+  );
   await page.click('#start');
   await tutorial.locator('video').waitFor();
   // Switching tasks keeps the timer running and moves the video permission with the task.
