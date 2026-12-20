@@ -386,6 +386,57 @@ try {
   await lessonPage.goto(lessonURL);
   await lessonPage.locator('video').waitFor();
   assert.equal(await restarted.locator('#start').innerText(), 'Return to task →');
+  // Start and Return to task bring back the lesson's own tab rather than open another one.
+  async function sameTab(action) {
+    let opened = false;
+    const another = () => (opened = true);
+    browser.on('page', another);
+    await action();
+    await lessonPage.waitForURL(lessonURL);
+    await lessonPage.locator('video').waitFor();
+    await restarted.waitForTimeout(300);
+    browser.off('page', another);
+    assert(!opened, 'Focus opened another tab');
+  }
+  const runOut = async () => {
+    await worker.evaluate(async () => {
+      const { state } = await chrome.storage.local.get('state');
+      state.until = Date.now() + 3600000;
+      state.session = { ...state.session, started: Date.now() - 25 * 60000 - 2000, ends: Date.now() - 2000 };
+      await chrome.storage.local.set({ state });
+    });
+    await restarted.reload();
+    await restarted.locator('#start').filter({ hasText: 'Start 25 min →' }).waitFor();
+    await lessonPage.locator('video').waitFor({ state: 'hidden' });
+  };
+  // Another YouTube page that Focus covers goes back to the lesson.
+  await lessonPage.evaluate(() => history.pushState({}, '', '/watch?v=dQw4w9WgXcQ'));
+  await lessonPage.locator('video').waitFor({ state: 'hidden' });
+  await sameTab(() => restarted.click('#start'));
+  // After the session runs out, Start shows the covered lesson again without reloading it.
+  await lessonPage.evaluate(() => (window.kept = true));
+  await runOut();
+  await sameTab(() => restarted.click('#start'));
+  assert.equal(await lessonPage.evaluate(() => window.kept), true);
+  // A reload while the lesson is blocked leaves Focus's notice in its tab. Start there brings it back.
+  await runOut();
+  await lessonPage.reload().catch(() => {});
+  await lessonPage.waitForURL(base + '#blocked');
+  await sameTab(() => lessonPage.click('#start'));
+  // Once Focus forgets its tab, as when it reloads, it finds the lesson's tab by its address.
+  await worker.evaluate(() => chrome.storage.session.remove('tutorialTab'));
+  await restarted.reload();
+  await restarted.locator('#start').filter({ hasText: 'Return to task →' }).waitFor();
+  await sameTab(() => restarted.click('#start'));
+  // A lesson that ends brings back the open dashboard rather than another one.
+  let dashboards = 0;
+  const counted = () => dashboards++;
+  browser.on('page', counted);
+  await lessonPage.evaluate(() => document.querySelector('video').dispatchEvent(new Event('ended')));
+  await restarted.waitForTimeout(500);
+  browser.off('page', counted);
+  assert.equal(dashboards, 0);
+  console.log('Start and Return to task reused the lesson tab, and Focus its dashboard');
   await lessonPage.close();
   await browser.serviceWorkers()[0].evaluate(async () => {
     const { state } = await chrome.storage.local.get('state');

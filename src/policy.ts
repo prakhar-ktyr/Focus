@@ -45,7 +45,7 @@ export type State = {
 
 // The dashboard compares this with the running worker. Chrome can serve new
 // files to a page while the previous service worker is still running.
-export const API = 8;
+export const API = 9;
 // There is no early unlock, so cap a single session to limit a mistyped length.
 export const MIN_MINUTES = 5;
 export const MAX_MINUTES = 8 * 60;
@@ -126,6 +126,8 @@ export const watchURL = (id: string) => 'https://www.youtube.com/watch?v=' + id;
 const lessonHost = new URL(watchURL('')).hostname;
 // Lessons get around a YouTube ban, so they only need limits while YouTube is banned.
 export const youTubeBanned = (bans: Bans) => includesSite(lessonHost, domains(bans));
+// While protection is on with YouTube banned, YouTube is blocked apart from a lesson that may play.
+export const youTubeBlocked = (s: Pick<State, 'bans' | 'until'>) => !!s.until && youTubeBanned(s.bans);
 
 // Whether a task's link opens a site on the ban list.
 export function bannedLink(link: string, bans: Bans): boolean {

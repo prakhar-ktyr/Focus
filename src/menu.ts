@@ -1,5 +1,5 @@
 import { appIDs } from './bans.js';
-import { currentTask, endOfLock, studyLink, type Action, type State } from './policy.js';
+import { currentTask, endOfLock, studyLink, youTubeBlocked, type Action, type State } from './policy.js';
 import { continuesUntil, upcoming } from './schedule.js';
 import { promiseText, statusText } from './words.js';
 
@@ -14,7 +14,7 @@ export const NO_END = 8.64e15;
 type Options = {
   dispatch: (action: Action) => Promise<State>;
   dashboard: () => Promise<unknown>;
-  openResource: (url: string) => Promise<void>;
+  openResource: (url: string, youTubeBlocked?: boolean) => Promise<void>;
 };
 
 // The helper blocks apps in these windows while Chrome is closed. Blocks that run
@@ -148,7 +148,8 @@ export async function connectMenu({ dispatch, dashboard, openResource }: Options
         const state = await dispatch(type === 'start' ? { type, minutes } : { type }).catch(() => undefined);
         // A start that failed, such as one already running, opens nothing.
         const url = state ? studyLink(state, Date.now()) : '';
-        if ((type === 'start' || type === 'resume') && url) await openResource(url);
+        if ((type === 'start' || type === 'resume') && state && url)
+          await openResource(url, youTubeBlocked(state));
         if (!state) await dispatch({ type: 'read' });
         break;
       }

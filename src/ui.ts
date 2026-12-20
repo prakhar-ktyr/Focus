@@ -19,6 +19,7 @@ import {
   validLength,
   watchURL,
   youTubeBanned,
+  youTubeBlocked,
   type Action,
   type State,
 } from './policy.js';
@@ -317,7 +318,7 @@ for (const d of document.querySelectorAll('dialog'))
 
 function openCurrent() {
   const url = studyLink(state, Date.now());
-  if (url) void openResource(url);
+  if (url) void openResource(url, youTubeBlocked(state));
 }
 el('start').onclick = async (event) => {
   // The second click of a double click would otherwise finish the next task too.
@@ -502,7 +503,7 @@ function renderLesson() {
   const video = lesson(state);
   const active = !!state.session && !state.session.pausedAt;
   // Without a YouTube ban, a lesson is a saved video with no limits.
-  const limited = youTubeBanned(state.bans) && !!state.until;
+  const limited = youTubeBlocked(state);
   const canAdd = !limited || (active && !state.extra && !video);
   const end = protectedUntil(state, Date.now());
   text('videoHeading', video ? 'Study tutorial' : 'Add tutorial');
@@ -536,21 +537,21 @@ function renderLesson() {
 el('video').onclick = () => {
   const video = lesson(state);
   // Show the saved video, so replacing it starts from what is there.
-  input('link').value = video && !(youTubeBanned(state.bans) && state.until) ? watchURL(video) : '';
+  input('link').value = video && !youTubeBlocked(state) ? watchURL(video) : '';
   renderLesson();
   dialog('videos').showModal();
 };
 el('attach').onsubmit = async (event) => {
   event.preventDefault();
-  const limited = youTubeBanned(state.bans) && !!state.until;
+  const limited = youTubeBlocked(state);
   if (await send({ type: 'video', link: input('link').value })) {
     dialog('videos').close();
-    if (limited) void openResource(watchURL(lesson(state)!));
+    if (limited) void openResource(watchURL(lesson(state)!), limited);
   }
 };
 el('watch').onclick = () => {
   dialog('videos').close();
-  void openResource(watchURL(lesson(state)!));
+  void openResource(watchURL(lesson(state)!), youTubeBlocked(state));
 };
 el('detach').onclick = () => send({ type: 'removeVideo' });
 

@@ -1,7 +1,7 @@
 import { domains, matches, optionalDomains } from './bans.js';
 import { lasting } from './format.js';
 import { pickApp, notifyMenu, connectMenu, hideMenu, reconnectMenu } from './menu.js';
-import { openResource, watchResources } from './resource.js';
+import { focusTabs, openResource, watchResources } from './resource.js';
 import {
   API,
   currentTask,
@@ -189,11 +189,11 @@ function dispatch(action: Action): Promise<State> {
 }
 
 async function dashboard() {
-  const tabs = await chrome.tabs.query({ url: base + '*' }).catch(() => []);
+  const tabs = (await focusTabs()).filter((c) => c.documentUrl?.startsWith(base));
   // A blocked site's tab has become a dashboard too. Prefer a plain one.
-  const existing = tabs.find((t) => t.url === base) ?? tabs.find((t) => t.id !== undefined);
+  const existing = tabs.find((c) => c.documentUrl === base) ?? tabs[0];
   if (!existing) return chrome.tabs.create({ url: base });
-  await chrome.tabs.update(existing.id!, { active: true });
+  await chrome.tabs.update(existing.tabId, { active: true });
   await chrome.windows.update(existing.windowId, { focused: true });
 }
 
