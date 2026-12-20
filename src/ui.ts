@@ -1,25 +1,29 @@
-import { startLabel, untilLabel as time } from './format.js';
+import { lasting, startLabel, untilLabel as time } from './format.js';
 import { initHours } from './hours.js';
 import { initBanList } from './list.js';
 import { openResource } from './resource.js';
 import {
   API,
+  bannedLink,
   currentTask,
-  endOfLock,
   formatLength,
   formatSpent,
   lesson,
   nextBlock,
   parseTasks,
+  protectedUntil,
   sameState,
   studyLink,
   timeSpent,
   totalStudied,
   validLength,
   watchURL,
+  youTubeBanned,
   type Action,
   type State,
 } from './policy.js';
+import { wholeDays } from './schedule.js';
+import { promiseText, statusText } from './words.js';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const input = (id: string) => el<HTMLInputElement>(id);
@@ -36,7 +40,8 @@ let state: State;
 // The selected session length. NaN while the custom length is incomplete.
 let minutes = 10;
 let custom = false;
-let lengthReady = false;
+// The session length last saved, from this page or the menu bar.
+let savedMinutes = 0;
 let busy = false;
 // A change saved while this page waits for a reply, for example from the menu bar.
 let pending: unknown;
@@ -54,12 +59,33 @@ function error(message: string) {
   else document.body.append(box);
   text('error', message);
   visible('error', true);
+  box.scrollIntoView({ block: 'nearest' });
+}
+
+// The main action, or adding a task when there is none to start.
+function focusMain() {
+  const start = el<HTMLButtonElement>('start');
+  (start.disabled ? newTasks : start).focus();
+}
+
+// Keep keyboard focus when the control that had it disappears, as Take a break does.
+// Chrome moves focus off a hidden control only later, so check the control itself.
+function keepFocus(before: Element | null) {
+  if (!(before instanceof HTMLElement) || before === document.body) return;
+  const active = document.activeElement;
+  if (active && active !== document.body && active !== before) return;
+  const usable = before.isConnected && !before.matches(':disabled') && before.getClientRects().length > 0;
+  if (usable) return;
+  const open = topDialog();
+  if (open) open.querySelector<HTMLElement>('.close')?.focus();
+  else focusMain();
 }
 
 async function send(action: Action): Promise<boolean> {
   if (busy || !el('upgrade').hidden) return false;
   busy = true;
   if (action.type !== 'read') visible('error', false);
+  const focused = document.activeElement;
   try {
     const result = await chrome.runtime.sendMessage(action);
     if (!result?.state) throw Error(result?.error || 'Focus could not apply this change.');
@@ -75,6 +101,7 @@ async function send(action: Action): Promise<boolean> {
     state = result.state;
     document.querySelector('nav')!.hidden = false;
     render();
+    keepFocus(focused);
     return true;
   } catch (e) {
     error(e instanceof Error ? e.message : 'Unable to reach Focus. Reload this page.');
@@ -134,27 +161,43 @@ function tick() {
 function render() {
   const { until, session, schedule } = state;
   const task = currentTask(state);
-  const link = studyLink(state);
   const now = Date.now();
+  const link = studyLink(state, now);
   displayedMinute = Math.floor(now / 60000);
-  if (!lengthReady) initLength();
+  if (state.minutes !== savedMinutes) initLength();
   const locked = until > now;
   const paused = !!session?.pausedAt;
   const valid = validLength(minutes);
-  const end = valid ? endOfLock(state, now, now + minutes * 60000) : 0;
+  // Protection can outlast its committed end while blocks run back to back.
+  const end = protectedUntil(state, now);
   const next = nextBlock(state, now);
-  // The time a break keeps for later, in whole minutes.
-  const left = session
-    ? formatLength(Math.max(1, Math.ceil((session.ends - (session.pausedAt ?? now)) / 60000)))
-    : '';
+  // Finished or removed tasks mean the list was used before.
+  const used = state.completed > 0 || state.history.length > 0;
   document.querySelector('main')!.hidden = false;
   document.body.classList.toggle('locked', locked);
-  text('status', locked ? 'Protected until ' + time(until) : 'Protection off');
+  text('status', statusText(state, now));
   // The notice explains this protection only, not a later one.
   if (!locked) arrivedBlocked = false;
   visible('blockedNotice', arrivedBlocked);
-  text('blockedText', 'That site is on your ban list. It stays blocked until ' + time(until) + '.');
-  text('label', paused ? 'On a break' : session ? 'In progress' : task ? 'Current task' : 'No tasks yet');
+  text(
+    'blockedText',
+    'That site is on your ban list. ' +
+      (end === Infinity
+        ? 'Your blocks keep it blocked with no end set.'
+        : 'It stays blocked until ' + time(end) + '.'),
+  );
+  text(
+    'label',
+    paused
+      ? 'On a break'
+      : session
+        ? 'In progress'
+        : task
+          ? 'Current task'
+          : used
+            ? 'No tasks left'
+            : 'No tasks yet',
+  );
   text('title', task?.title ?? (session ? 'What’s next?' : 'Ready for a new task?'));
   text(
     'note',
@@ -162,7 +205,9 @@ function render() {
       ? task.note || 'Pick one small step to get started.'
       : session
         ? 'Add a task below to keep going.' + (paused ? '' : ' Your timer keeps running.')
-        : 'Add one or more tasks below to get started.',
+        : used
+          ? 'Add a task below to keep going.'
+          : 'Add one or more tasks below to get started.',
   );
   void coverage();
   if (dialog('settings').open) void menuStatus();
@@ -181,23 +226,7 @@ function render() {
   );
   el<HTMLButtonElement>('start').disabled = !!task && !session && !valid;
   // What the session, or pressing Start, means for the ban list.
-  let promise: string;
-  if (paused)
-    promise = locked
-      ? 'Your ban list stays active until ' + time(until) + '. Resume anytime to finish the last ' + left + '.'
-      : 'Your ban list is off during this break. Resuming turns it back on for the last ' + left + '.';
-  else if (session) promise = 'Your ban list stays active until ' + time(until) + ', including during breaks.';
-  else if (!task)
-    promise = locked
-      ? 'Your ban list is on until ' + time(until) + '.'
-      : 'Scheduled protection works even with an empty list.';
-  else if (!valid) promise = 'Choose a length from 5 minutes to 8 hours.';
-  else if (!locked) promise = 'Starting activates your ban list until ' + time(end) + '. No early unlock.';
-  // Protection that is already on can outlast the session, such as an all-day block.
-  else if (Math.floor(end / 60000) <= Math.floor(until / 60000))
-    promise = 'Protection is already on until ' + time(until) + ', so starting only runs the timer.';
-  else promise = 'Starting extends protection to ' + time(end) + '. No early unlock.';
-  text('promise', promise);
+  text('promise', promiseText(state, minutes, now));
   const spent = task ? timeSpent(state, task, now) : 0;
   text('spent', formatSpent(spent) + ' studied');
   visible('spent', spent > 0);
@@ -206,10 +235,20 @@ function render() {
   text(
     'summary',
     next
-      ? 'Next block · ' + startLabel(next)
-      : schedule.some((block) => block.on)
-        ? 'No blocks coming up'
-        : 'Automatic protection is off',
+      ? 'Next block · ' + startLabel(next.start, now, wholeDays(next))
+      : end === Infinity
+        ? 'Your blocks keep protection on'
+        : schedule.some((block) => block.on)
+          ? end
+            ? 'No blocks once protection ends'
+            : 'No blocks coming up'
+          : 'Automatic protection is off',
+  );
+  text(
+    'addHint',
+    'Put a link after a title to attach it.' +
+      (youTubeBanned(state.bans) ? ' A YouTube video becomes its tutorial.' : '') +
+      ' Shift-Return starts a new line.',
   );
   visible('edit', !!task);
   visible('durations', !!task && !session);
@@ -218,7 +257,8 @@ function render() {
   visible('break', !!session && !paused);
   visible('dial', !!task || !!session);
   visible('done', !!task && (!session || paused || !!link));
-  visible('resource', !!task?.url && !session);
+  // A link to a banned site would only open the blocked page.
+  visible('resource', !!task?.url && !session && !(locked && bannedLink(task.url, state.bans)));
   visible('video', !!task);
   for (const b of presets)
     b.setAttribute('aria-pressed', String(!custom && minutes === Number(b.dataset.time)));
@@ -231,7 +271,7 @@ function render() {
 
 // Offer the most recent session length again, including a custom one.
 function initLength() {
-  lengthReady = true;
+  savedMinutes = state.minutes;
   minutes = state.minutes;
   custom = ![...presets].some((b) => Number(b.dataset.time) === minutes);
   if (custom) fillCustom(minutes);
@@ -267,6 +307,7 @@ el('dismissBlocked').onclick = () => {
   arrivedBlocked = false;
   history.replaceState(null, '', location.pathname);
   render();
+  focusMain();
 };
 // An error shown in a dialog should not still be there when it opens again.
 for (const d of document.querySelectorAll('dialog'))
@@ -275,7 +316,7 @@ for (const d of document.querySelectorAll('dialog'))
   });
 
 function openCurrent() {
-  const url = studyLink(state);
+  const url = studyLink(state, Date.now());
   if (url) void openResource(url);
 }
 el('start').onclick = async (event) => {
@@ -287,7 +328,7 @@ el('start').onclick = async (event) => {
     return;
   }
   if (!task) return newTasks.focus();
-  if (state.session) return studyLink(state) ? openCurrent() : void send({ type: 'done' });
+  if (state.session) return studyLink(state, Date.now()) ? openCurrent() : void send({ type: 'done' });
   if (await send({ type: 'start', minutes })) openCurrent();
 };
 el('resource').onclick = openCurrent;
@@ -429,7 +470,7 @@ el('showHistory').onclick = () => {
 el('clearHistory').onclick = () => {
   if (
     confirm(
-      'Clear your history? This removes finished tasks and resets tasks done. Tasks in your list keep their study time.',
+      'Clear your history? This removes finished and removed tasks with their study time, and sets tasks done to 0. Tasks still in your list keep their time.',
     )
   )
     void send({ type: 'clearHistory' });
@@ -460,37 +501,51 @@ el<HTMLFormElement>('add').onsubmit = async (event) => {
 function renderLesson() {
   const video = lesson(state);
   const active = !!state.session && !state.session.pausedAt;
-  const canAdd = !state.until || (active && !state.extra && !video);
+  // Without a YouTube ban, a lesson is a saved video with no limits.
+  const limited = youTubeBanned(state.bans) && !!state.until;
+  const canAdd = !limited || (active && !state.extra && !video);
+  const end = protectedUntil(state, Date.now());
+  text('videoHeading', video ? 'Study tutorial' : 'Add tutorial');
   text(
     'videoInfo',
-    !state.until
-      ? 'Save a video for this task. Only the exact lesson opens during protected study.'
-      : !active
-        ? 'Start or resume this task to watch a lesson. YouTube feeds stay off.'
-        : video
-          ? 'Only this video can play during this task. Recommendations and autoplay stay off.'
-          : state.extra
-            ? 'You already chose the extra lesson for this window. It stays with its original task.'
-            : 'Choose one extra lesson for this protected window. You cannot change it until ' +
-              time(state.until) +
-              '.',
+    !youTubeBanned(state.bans)
+      ? video
+        ? 'This video opens when you start the task. YouTube isn’t on your ban list, so other videos play too.'
+        : 'Save a YouTube video for this task. It opens when you start.'
+      : !state.until
+        ? video
+          ? 'This video opens when you start the task. During protection, only this exact video plays.'
+          : 'Save a video for this task. During protection, only this exact video plays.'
+        : !active
+          ? video
+            ? 'Start or resume this task to watch its lesson. Other YouTube pages stay blocked.'
+            : 'Start this task to choose one extra lesson. Other YouTube pages stay blocked.'
+          : video
+            ? 'Only this video can play during this task. Recommendations and autoplay stay off.'
+            : state.extra
+              ? 'You already chose an extra lesson while protection is on. It stays with its original task.'
+              : 'Choose one extra lesson. You can’t change it ' +
+                (end === Infinity ? 'while your blocks stay on.' : 'until ' + time(end) + '.'),
   );
-  visible('watch', !!video && active);
-  visible('detach', !!video && !state.until);
+  visible('watch', !!video && (active || !limited));
+  visible('detach', !!video && !limited);
   visible('linkEntry', canAdd);
   input('link').disabled = !canAdd;
-  text('saveLink', state.until ? 'Use this lesson and open ↗' : video ? 'Replace lesson' : 'Save lesson');
+  text('saveLink', limited ? 'Use this lesson and open ↗' : video ? 'Replace lesson' : 'Save lesson');
 }
 el('video').onclick = () => {
-  input('link').value = '';
+  const video = lesson(state);
+  // Show the saved video, so replacing it starts from what is there.
+  input('link').value = video && !(youTubeBanned(state.bans) && state.until) ? watchURL(video) : '';
   renderLesson();
   dialog('videos').showModal();
 };
 el('attach').onsubmit = async (event) => {
   event.preventDefault();
+  const limited = youTubeBanned(state.bans) && !!state.until;
   if (await send({ type: 'video', link: input('link').value })) {
     dialog('videos').close();
-    if (state.until) void openResource(watchURL(lesson(state)!));
+    if (limited) void openResource(watchURL(lesson(state)!));
   }
 };
 el('watch').onclick = () => {
@@ -529,44 +584,68 @@ async function coverage() {
   ]);
   if (!state) return;
   const appCount = state.bans.apps.length;
-  const connected = menu === 'connected' && macVersion === 2 && guardStatus !== false;
+  const linked = menu === 'connected' && Number(macVersion) >= 2;
   text(
     'coverage',
     state.bans.sites.length +
       ' sites · ' +
-      (!appCount ? 'No app bans' : connected ? appCount + ' app groups' : 'Mac protection offline'),
+      (!appCount
+        ? 'No app bans'
+        : linked && guardStatus === true
+          ? appCount + ' app groups'
+          : linked
+            ? 'App protection unavailable'
+            : 'Mac app not connected'),
   );
 }
 void send({ type: 'read' });
 setInterval(tick, 1000);
 
 async function menuStatus() {
-  const { menu, guardStatus } = await chrome.storage.session.get(['menu', 'guardStatus']);
+  const { menu, guardStatus, guardReason } = await chrome.storage.session.get([
+    'menu',
+    'guardStatus',
+    'guardReason',
+  ]);
+  // A companion that can't protect apps can be replaced at any time.
+  const broken = menu === 'connected' && guardStatus === false;
+  const end = state ? protectedUntil(state, Date.now()) : 0;
   text(
     'menu',
-    menu === 'connected' ? 'Disconnect Mac' : menu === 'connecting' ? 'Connecting…' : 'Connect menu bar',
+    broken
+      ? 'Reconnect Mac'
+      : menu === 'connected'
+        ? 'Disconnect Mac'
+        : menu === 'connecting'
+          ? 'Connecting…'
+          : 'Connect menu bar',
   );
   text(
     'menuHelp',
-    menu === 'connected'
-      ? guardStatus !== true
-        ? 'Mac protection unavailable. Update Focus.app and reconnect.'
-        : state.until
-          ? 'App protection stays on until this window ends.'
+    broken
+      ? (guardReason || 'App protection isn’t running.') + ' Update Focus.app if needed, then reconnect.'
+      : menu === 'connected'
+        ? end
+          ? 'App protection stays on ' + lasting(end) + '. You can disconnect after that.'
           : 'Connected. Disconnecting stops future app protection.'
-      : menu === 'unavailable'
-        ? 'Open Focus.app and prepare the extension, then try again.'
-        : 'Connect Focus.app to hide banned apps during protected hours, even after quitting Chrome.',
+        : menu === 'unavailable'
+          ? 'Open Focus.app and prepare the extension, then try again.'
+          : 'Connect Focus.app to hide banned apps during protected hours, even after quitting Chrome.',
   );
-  el<HTMLButtonElement>('menu').disabled = menu === 'connecting' || (menu === 'connected' && !!state?.until);
+  el<HTMLButtonElement>('menu').disabled =
+    menu === 'connecting' || (menu === 'connected' && !broken && !!state?.until);
 }
 el('menu').onclick = async () => {
-  const { menu } = await chrome.storage.session.get('menu');
-  await chrome.runtime.sendMessage({ type: menu === 'connected' ? 'hideMenu' : 'connectMenu' });
+  const { menu, guardStatus } = await chrome.storage.session.get(['menu', 'guardStatus']);
+  const type = menu !== 'connected' ? 'connectMenu' : guardStatus === false ? 'reconnectMenu' : 'hideMenu';
+  await chrome.runtime.sendMessage({ type });
   await menuStatus();
 };
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'session' && (changes.menu || changes.macVersion || changes.guardStatus)) {
+  if (
+    area === 'session' &&
+    (changes.menu || changes.macVersion || changes.guardStatus || changes.guardReason)
+  ) {
     void menuStatus();
     void coverage();
   }

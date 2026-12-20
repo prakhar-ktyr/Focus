@@ -106,16 +106,12 @@ export function normalizeSite(raw: string): string {
     .replace(/^www[.]/, '')
     .replace(/[.]$/, '');
   const parts = host.split('.');
-  if (
-    !['http:', 'https:'].includes(url.protocol) ||
-    url.username ||
-    url.password ||
-    parts.length < 2 ||
-    host.length > 253 ||
-    !/[a-z]/.test(parts.at(-1)!) ||
-    parts.some((p) => !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(p))
-  )
-    throw Error('Enter a specific website domain, without wildcards or login details.');
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+    throw Error('Enter a website domain such as example.com, without sign-in details.');
+  if (parts.length < 2 || !/[a-z]/.test(parts.at(-1)!))
+    throw Error('Enter a website domain such as example.com, not an IP address or local name.');
+  if (host.length > 253 || parts.some((p) => !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(p)))
+    throw Error('Enter one website domain, such as example.com, without wildcards.');
   return siteGroups.find(([, ...hosts]) => hosts.some((h) => h === host))?.[1] ?? host;
 }
 export function domains(bans: Bans): string[] {
@@ -145,10 +141,15 @@ export function validateBans(input: Bans): Bans {
     ...new Map(
       input.apps.map((app) => {
         if (
+          typeof app?.name !== 'string' ||
+          typeof app.id !== 'string' ||
           !app.name.trim() ||
           app.name.length > 100 ||
           !/^(web:(YouTube|Discord|WhatsApp)|[\w-]+(\.[\w-]+)+)$/.test(app.id) ||
-          app.id.length > 180 ||
+          app.id.length > 180
+        )
+          throw Error('Focus could not read that app. Choose it again.');
+        if (
           [
             'com.google.chrome',
             'com.apple.finder',

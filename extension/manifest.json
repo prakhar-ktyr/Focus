@@ -13,6 +13,7 @@
   },
   "permissions": [
     "nativeMessaging",
+    "notifications",
     "storage",
     "alarms",
     "declarativeNetRequestWithHostAccess",

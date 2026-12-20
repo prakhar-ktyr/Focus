@@ -5,6 +5,7 @@ import {
   update,
   nextBlock,
   nextStart,
+  protectedUntil,
   videoID,
   lesson,
   parseTasks,
@@ -106,9 +107,11 @@ test('reject unrelated domains, executable links, malformed times and unsanction
   ])
     assert.throws(() => videoID(url));
   for (const [url, message] of [
-    ['javascript:alert(1)', /without sign-in/],
-    ['file:///tmp/file', /without sign-in/],
+    ['javascript:alert(1)', /starts with https:\/\//],
+    ['file:///tmp/file', /starts with https:\/\//],
     ['https://user:secret@example.org/', /without sign-in/],
+    // A trailing dot names the same banned host.
+    ['https://x.com./home', /x\.com is on your ban list/],
     ['example.org/notes', /full web address/],
     ['https://m.reddit.com', /m\.reddit\.com is on your ban list/],
   ])
@@ -197,7 +200,8 @@ test('several tasks are added at once after the current ones, all or none', () =
     () => act({ ...initial(), tasks: many(450) }, { type: 'add', tasks: many(51) }),
     /holds up to 500/,
   );
-  assert.throws(() => act(initial(), add('x'.repeat(101))), /under 100 characters/);
+  assert.throws(() => act(initial(), add('x'.repeat(101))), /100 characters or fewer/);
+  assert.equal(act(initial(), add('x'.repeat(100))).tasks.at(-1).title.length, 100);
 });
 test('pasted lists become tasks with their links', () => {
   assert.deepEqual(
@@ -218,10 +222,15 @@ test('pasted lists become tasks with their links', () => {
       ['example.org/guides/heaps', 'https://www.example.org/guides/heaps/'],
       ['en.wikipedia.org/wiki/Heap_(data_structure)', 'https://en.wikipedia.org/wiki/Heap_(data_structure)'],
       ['Trie notes — then practice', 'https://example.org/trie'],
-      ['1. Rehearse a project story (two minutes)', ''],
+      ['Rehearse a project story (two minutes)', ''],
     ].map(([title, url]) => ({ title, note: '', url })),
   );
   assert.deepEqual(parseTasks(' \n\n  '), []);
+  // Numbered lists lose their numbers, but a title that starts with a number keeps it.
+  assert.deepEqual(
+    parseTasks('2) Sketch a stack\n10. Review\n3 sum problems\n1.5 hours of reading').map((t) => t.title),
+    ['Sketch a stack', 'Review', '3 sum problems', '1.5 hours of reading'],
+  );
 });
 test('editing renames a task, updates its next step and link, and checks the link', () => {
   const s = act(initial(), {
@@ -240,7 +249,7 @@ test('editing renames a task, updates its next step and link, and checks the lin
   assert.equal(s.current, 'two-sum');
   const edit = { type: 'edit', id: 'story', title: 'Story', note: '' };
   assert.throws(() => act(initial(), { ...edit, url: 'https://x.com/home' }), /x\.com is on your ban list/);
-  assert.throws(() => act(initial(), { ...edit, title: ' ', url: '' }), /under 100 characters/);
+  assert.throws(() => act(initial(), { ...edit, title: ' ', url: '' }), /Enter a task title/);
   assert.throws(() => act(initial(), { ...edit, id: 'missing', url: '' }), /no longer in your list/);
 });
 test('a YouTube link becomes the task’s tutorial, only outside protected windows', () => {
@@ -255,11 +264,11 @@ test('a YouTube link becomes the task’s tutorial, only outside protected windo
     ],
   );
   // Start opens the resource, or else the tutorial.
-  assert.equal(studyLink(s), 'https://leetcode.com/problems/two-sum/');
+  assert.equal(studyLink(s, now), 'https://leetcode.com/problems/two-sum/');
   s = act(s, { type: 'select', id: s.tasks[3].id });
-  assert.equal(studyLink(s), 'https://www.youtube.com/watch?v=EerdGm-ehJQ');
+  assert.equal(studyLink(s, now), 'https://www.youtube.com/watch?v=EerdGm-ehJQ');
   assert.equal(permittedVideo(act(s, start)), 'EerdGm-ehJQ');
-  assert.equal(studyLink(act(s, { type: 'select', id: 'story' })), '');
+  assert.equal(studyLink(act(s, { type: 'select', id: 'story' }), now), '');
   // Editing the link replaces the tutorial. A protected window keeps it fixed.
   const edit = { type: 'edit', id: 'story', title: 'Story', note: '' };
   const story = (state) => state.tasks.find((t) => t.id === 'story');
@@ -273,17 +282,13 @@ test('a YouTube link becomes the task’s tutorial, only outside protected windo
   const locked = act(act(act(initial(), { ...edit, url: link }), { type: 'select', id: 'story' }), start);
   assert.equal(story(act(locked, { ...edit, note: 'Pause at 2:00', url: link })).note, 'Pause at 2:00');
   assert.equal(story(act(locked, { ...edit, url: '' })).video, 'dQw4w9WgXcQ');
-  assert.throws(
-    () => act(locked, { ...edit, url: 'https://youtu.be/EerdGm-ehJQ' }),
-    /after this protected window/,
-  );
-  assert.throws(
-    () => act(locked, add('Another https://youtu.be/EerdGm-ehJQ')),
-    /after this protected window/,
-  );
-  assert.throws(
-    () => act(scheduled(), add('Another https://youtu.be/EerdGm-ehJQ')),
-    /after this protected window/,
+  assert.throws(() => act(locked, { ...edit, url: 'https://youtu.be/EerdGm-ehJQ' }), /after protection ends/);
+  assert.throws(() => act(locked, add('Another https://youtu.be/EerdGm-ehJQ')), /after protection ends/);
+  assert.throws(() => act(scheduled(), add('Another https://youtu.be/EerdGm-ehJQ')), /after protection ends/);
+  // A trailing dot doesn't turn a lesson into an ordinary link.
+  assert.equal(
+    act(initial(), add('Dot https://www.youtube.com./watch?v=EerdGm-ehJQ')).tasks.at(-1).video,
+    'EerdGm-ehJQ',
   );
   // Without a YouTube ban, a video is an ordinary resource.
   const open = initial();
@@ -429,7 +434,10 @@ test('one-time blocks run on their dates, then leave the schedule', () => {
   assert.equal(nextStart(sunday.schedule, sat(24 + 9)), sat(48));
   assert.deepEqual(read(s, sat(72)).schedule, []);
   // A date weeks ahead is found as the next block.
-  assert.equal(nextStart(planned(block({ dates: ['2027-02-01'] })).schedule, now), new Date(2027, 1, 1, 9).getTime());
+  assert.equal(
+    nextStart(planned(block({ dates: ['2027-02-01'] })).schedule, now),
+    new Date(2027, 1, 1, 9).getTime(),
+  );
 });
 test('all-day blocks on consecutive days protect until the end of the last one', () => {
   const weekend = planned(block({ dates: ['2026-12-19', '2026-12-20'], ...ALL_DAY }));
@@ -452,12 +460,70 @@ test('back-to-back blocks carry protection on, and one that starts as it ends is
   // Nothing follows a weekend, or an evening block before the next evening.
   assert.equal(continuesUntil([block({ days: [0, 6], ...ALL_DAY })], sat(48)), 0);
   assert.equal(continuesUntil([block({ days: everyDay, start: '20:00', end: '21:30' })], sat(21, 30)), 0);
-  // Monday's block starts just as the protection until the end of Sunday ends.
+  // Protection committed until the end of Sunday never ends while every day, all day, is on.
   const locked = read(planned(...always), sat(13));
   assert.equal(locked.until, sat(48));
-  assert.equal(nextBlock(locked, sat(13)), sat(48));
+  assert.equal(protectedUntil(locked, sat(13)), Infinity);
+  assert.equal(nextBlock(locked, sat(13)), undefined);
   assert.equal(nextStart(locked.schedule, sat(48)), sat(72));
-  assert.equal(nextBlock(planned(block({ days: [1, 2, 3, 4, 5], ...ALL_DAY })), sat(13)), sat(48));
+  assert.deepEqual(nextBlock(planned(block({ days: [1, 2, 3, 4, 5], ...ALL_DAY })), sat(13)), {
+    start: sat(48),
+    end: sat(72),
+  });
+});
+test('the real end of protection includes blocks that start as it ends, and the next block follows it', () => {
+  const evenings = block({ days: everyDay, start: '20:00', end: '21:30' });
+  // A session until 8 PM runs into tonight's block, so protection ends at 9:30 PM.
+  const session = update(planned(evenings), { type: 'start', minutes: 60 }, sat(19));
+  assert.equal(session.until, sat(21, 30));
+  assert.equal(protectedUntil({ ...session, until: sat(20) }, sat(19)), sat(21, 30));
+  assert.equal(nextBlock(session, sat(19)).start, sat(24 + 20));
+  // Weekends all day, then weekday evenings: the next block is Monday evening.
+  const weekend = read(
+    planned(block({ days: [0, 6], ...ALL_DAY }), block({ ...evenings, days: [1, 2, 3, 4, 5] })),
+    sat(13),
+  );
+  assert.equal(protectedUntil(weekend, sat(13)), sat(48));
+  assert.deepEqual(nextBlock(weekend, sat(13)), { start: sat(48 + 20), end: sat(48 + 21, 30) });
+  // A proposed end counts too, and nothing is protected once it has passed.
+  assert.equal(protectedUntil(planned(block({ days: [0], ...ALL_DAY })), sat(23), sat(24)), sat(48));
+  assert.equal(protectedUntil(read(weekend, sat(48)), sat(48)), 0);
+});
+test('a link saved before its site was banned stays closed while protected, and YouTube links become lessons', () => {
+  const open = initial();
+  open.bans.sites = open.bans.sites.filter((site) => !['youtube.com', 'reddit.com'].includes(site));
+  let s = act(
+    open,
+    add('Video https://www.youtube.com/watch?v=EerdGm-ehJQ\nThread https://reddit.com/r/learn'),
+  );
+  const [video, thread] = s.tasks.slice(3).map((t) => t.id);
+  assert.equal(s.tasks.find((t) => t.id === video).url, 'https://www.youtube.com/watch?v=EerdGm-ehJQ');
+  // Banning YouTube again turns the saved video link into the task's lesson.
+  s = act(s, { type: 'bans', bans: initial().bans });
+  assert.deepEqual((({ url, video }) => ({ url, video }))(s.tasks.find((t) => t.id === video)), {
+    url: '',
+    video: 'EerdGm-ehJQ',
+  });
+  assert.equal(
+    studyLink(act(s, { type: 'select', id: video }), now),
+    'https://www.youtube.com/watch?v=EerdGm-ehJQ',
+  );
+  // Outside protection, the banned link opens. Start would only reach the blocked
+  // page, so once protection is on it opens nothing.
+  const selected = act(s, { type: 'select', id: thread });
+  assert.equal(studyLink(selected, now), 'https://reddit.com/r/learn');
+  assert.equal(studyLink(act(selected, start), now), '');
+});
+test('lessons have limits only while YouTube is banned', () => {
+  const saved = act(initial(), { type: 'video', link });
+  const running = act(saved, start);
+  // A task with its own lesson can't take the extra one.
+  assert.throws(() => act(running, { type: 'video', link: 'https://youtu.be/EerdGm-ehJQ' }), /stays fixed/);
+  const open = initial();
+  open.bans.sites = open.bans.sites.filter((site) => site !== 'youtube.com');
+  const free = act(act(open, { type: 'video', link }), start);
+  assert.equal(lesson(act(free, { type: 'video', link: 'https://youtu.be/EerdGm-ehJQ' })), 'EerdGm-ehJQ');
+  assert.equal(lesson(act(free, 'removeVideo')), undefined);
 });
 test('overnight blocks continue past midnight', () => {
   const s = planned(block({ days: everyDay, start: '23:00', end: '07:00' }));
@@ -497,7 +563,10 @@ test('schedules are checked, ordered and cleaned before saving', () => {
     ],
   );
   // A block whose dates have all passed is removed on save.
-  assert.deepEqual(act(initial(), { type: 'schedule', schedule: [block({ dates: ['2026-12-18'] })] }).schedule, []);
+  assert.deepEqual(
+    act(initial(), { type: 'schedule', schedule: [block({ dates: ['2026-12-18'] })] }).schedule,
+    [],
+  );
 });
 test('older weekday and weekend hours become weekly blocks', () => {
   const hours = {

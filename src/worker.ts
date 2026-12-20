@@ -1,11 +1,15 @@
 import { domains, matches, optionalDomains } from './bans.js';
-import { pickApp, notifyMenu, connectMenu, hideMenu } from './menu.js';
-import { openResource } from './resource.js';
+import { lasting } from './format.js';
+import { pickApp, notifyMenu, connectMenu, hideMenu, reconnectMenu } from './menu.js';
+import { openResource, watchResources } from './resource.js';
 import {
   API,
+  currentTask,
+  formatLength,
   initial,
   nextStart,
   permittedVideo,
+  protectedUntil,
   sameState,
   update,
   watchURL,
@@ -52,11 +56,15 @@ function rules(state: State): chrome.declarativeNetRequest.Rule[] {
   return result;
 }
 
-function guardState(state: State) {
+function guardState(state: State, now = Date.now()) {
   const video = permittedVideo(state);
+  // When protection really ends, which blocks that run back to back can carry
+  // past `until`. -1 when they keep it on with no end.
+  const lasts = protectedUntil(state, now);
   return {
     sites: domains(state.bans),
     until: state.until,
+    lasts: lasts === Infinity ? -1 : lasts,
     lesson: video ? watchURL(video) : '',
     ends: state.session?.ends,
   };
@@ -96,7 +104,7 @@ let lastGuard = '';
 let nextAlarm: number | undefined;
 
 async function enforce(state: State, now: number) {
-  const guard = guardState(state);
+  const guard = guardState(state, now);
   const key = JSON.stringify(guard);
   if (key !== lastGuard) {
     await dnr.updateDynamicRules({ removeRuleIds: [1, 2, 3], addRules: rules(state) });
@@ -115,6 +123,33 @@ async function enforce(state: State, now: number) {
   }
 }
 
+// A session that ran out, not one that was stopped, ends with a notification.
+// One that ended long ago, while Chrome was closed, ends quietly.
+function finished(before: StoredState | undefined, after: State, now: number) {
+  const session = before?.session;
+  if (!session || session.pausedAt || after.session || session.ends > now || now - session.ends > 5 * 60000)
+    return;
+  const task = currentTask(after);
+  const minutes = Math.round((session.ends - session.started) / 60000);
+  const end = protectedUntil(after, now);
+  void chrome.notifications
+    .create('session', {
+      type: 'basic',
+      iconUrl: 'focus.png',
+      title: 'Session complete',
+      message:
+        (task ? task.title + ' · ' : '') +
+        formatLength(Math.max(1, minutes)) +
+        '. ' +
+        (end ? 'Your ban list stays on ' + lasting(end, now) + '.' : 'Your ban list is off.'),
+    })
+    .catch(() => {});
+}
+chrome.notifications.onClicked.addListener((id) => {
+  void chrome.notifications.clear(id);
+  void dashboard();
+});
+
 // Serialise all UI actions, tab checks and wake events, including the disk write.
 let queue: Promise<unknown> = Promise.resolve();
 function dispatch(action: Action): Promise<State> {
@@ -129,6 +164,8 @@ function dispatch(action: Action): Promise<State> {
     }
     await registerSites(state);
     if (!sameState(saved, state)) await chrome.storage.local.set({ state });
+    // Only once the ended session is saved, or a failed action would announce it again.
+    finished(saved as StoredState | undefined, state, now);
     await enforce(state, now);
     notifyMenu(state);
     return state;
@@ -156,9 +193,12 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 });
 chrome.alarms.onAlarm.addListener(() => void dispatch(read));
 chrome.runtime.onStartup.addListener(() => void dispatch(read));
+watchResources();
 chrome.runtime.onMessage.addListener(
   (
-    action: Action | { type: 'guard' | 'dashboard' | 'connectMenu' | 'hideMenu' | 'pickApp' },
+    action:
+      | Action
+      | { type: 'guard' | 'dashboard' | 'connectMenu' | 'reconnectMenu' | 'hideMenu' | 'pickApp' },
     sender,
     reply,
   ) => {
@@ -175,11 +215,14 @@ chrome.runtime.onMessage.addListener(
         reply(pickApp());
         return;
       }
-      if (action.type === 'connectMenu' || action.type === 'hideMenu') {
+      if (action.type === 'connectMenu' || action.type === 'reconnectMenu' || action.type === 'hideMenu') {
+        const options = { dispatch, dashboard, openResource };
         const operation =
           action.type === 'connectMenu'
-            ? connectMenu({ dispatch, dashboard, openResource })
-            : dispatch(read).then(hideMenu);
+            ? connectMenu(options)
+            : action.type === 'reconnectMenu'
+              ? reconnectMenu(options)
+              : dispatch(read).then(hideMenu);
         operation.then(() => reply(true)).catch(() => reply(false));
         return true;
       }

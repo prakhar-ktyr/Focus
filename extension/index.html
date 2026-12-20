@@ -44,7 +44,7 @@
               <span id="spent"></span>
             </div>
           </div>
-          <div id="dial" aria-hidden="true">
+          <div id="dial" role="timer">
             <div><strong id="clock"></strong><span id="clockLabel"></span></div>
           </div>
         </div>
@@ -103,9 +103,9 @@
       <footer><span id="summary"></span><span id="complete"></span></footer>
     </main>
     <p id="error" role="alert" hidden></p>
-    <dialog id="banList">
+    <dialog id="banList" aria-labelledby="banHeading">
       <div class="heading">
-        <h2>Ban list</h2>
+        <h2 id="banHeading">Ban list</h2>
         <button class="close" aria-label="Close">×</button>
       </div>
       <div class="segments" role="group" aria-label="Ban categories">
@@ -129,7 +129,7 @@
         <button type="button" class="close" aria-label="Close">×</button>
       </div>
       <p>
-        Block your ban list automatically, even when no timer is running. Repeat a block every week or
+        Turn on your ban list automatically, even when no timer is running. Repeat a block every week or
         choose dates. Times follow your Mac’s clock.
       </p>
       <ul id="blocks"></ul>
@@ -194,9 +194,9 @@
         </div>
       </form>
     </dialog>
-    <dialog id="history">
+    <dialog id="history" aria-labelledby="historyHeading">
       <div class="heading">
-        <h2>History</h2>
+        <h2 id="historyHeading">History</h2>
         <button class="close" aria-label="Close">×</button>
       </div>
       <div class="stats">
@@ -211,10 +211,10 @@
         <button class="plain" id="clearHistory">Clear history</button>
       </div>
     </dialog>
-    <dialog id="notes">
+    <dialog id="notes" aria-labelledby="notesHeading">
       <form id="update">
         <div class="heading">
-          <h2>Edit task</h2>
+          <h2 id="notesHeading">Edit task</h2>
           <button type="button" class="close" aria-label="Close">×</button>
         </div>
         <p>Leave a next step before you switch, so you know where to pick up.</p>
@@ -232,10 +232,10 @@
         <button class="primary">Save task</button>
       </form>
     </dialog>
-    <dialog id="videos">
+    <dialog id="videos" aria-labelledby="videoHeading">
       <form id="attach">
         <div class="heading">
-          <h2>Study tutorial</h2>
+          <h2 id="videoHeading">Study tutorial</h2>
           <button type="button" class="close" aria-label="Close">×</button>
         </div>
         <p id="videoInfo"></p>

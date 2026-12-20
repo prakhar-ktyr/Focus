@@ -27,6 +27,16 @@ enum PolicyTests {
         precondition(planned.needed == (Date() < date(21, 22)))
         let unplanned = AppPolicy(apps: ["com.apple.Safari"], until: 0, schedule: nil, windows: [], owner: 0)
         precondition(!unplanned.needed)
+        // The helper's menu names the end, the next block, or no end for blocks that run back to back.
+        precondition(planned.status(at: date(20, 13), calendar: calendar).hasPrefix("Apps blocked until "))
+        precondition(planned.status(at: date(21, 9), calendar: calendar).hasPrefix("Next block starts "))
+        let endless = AppPolicy(apps: ["com.apple.Safari"], until: 0, schedule: nil,
+                                windows: [.init(start: ms(date(19, 0)), end: AppPolicy.noEnd)], owner: 0)
+        precondition(endless.needed)
+        precondition(endless.status(at: date(20, 13), calendar: calendar) == "Apps blocked while your blocks stay on")
+        // Rules without a profile, from companions before profiles, still decode.
+        let old = #"{"apps":["com.apple.Safari"],"until":0,"windows":[],"owner":7}"#
+        precondition((try? JSONDecoder().decode(AppPolicy.self, from: Data(old.utf8)))?.profile == nil)
         // End times name the day when it is not today.
         precondition(AppPolicy.until(date(20, 0), now: date(19, 13), calendar: calendar) == "midnight")
         precondition(AppPolicy.until(date(21, 0), now: date(19, 13), calendar: calendar).hasPrefix("the end of "))
@@ -36,6 +46,6 @@ enum PolicyTests {
         precondition(!rules.contains(id: "com.apple.Safari.WebApp.example", name: "Calendar"))
         precondition(!rules.contains(id: "com.google.Chrome", name: "Chrome"))
         precondition(!rules.contains(id: "org.test.reader", name: "YouTube"))
-        print("Native schedule boundaries, windows, end times, browser IDs and web app matching passed.")
+        print("Native schedule boundaries, windows, end times, menu lines, browser IDs and web app matching passed.")
     }
 }

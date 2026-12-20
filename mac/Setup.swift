@@ -17,9 +17,18 @@ enum Setup {
             "type": "stdio", "path": executable.path, "allowed_origins": [origin]
         ]
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
-        for item in try files.contentsOfDirectory(at: bundled, includingPropertiesForKeys: nil) {
-            guard ["html", "css", "js", "json", "png"].contains(item.pathExtension) else { continue }
+        let kinds = ["html", "css", "js", "json", "png"]
+        let items = try files.contentsOfDirectory(at: bundled, includingPropertiesForKeys: nil)
+            .filter { kinds.contains($0.pathExtension) }
+        for item in items {
             try Data(contentsOf: item).write(to: folder.appending(path: item.lastPathComponent), options: .atomic)
+        }
+        // Remove extension files an earlier version had and this one dropped.
+        let names = Set(items.map(\.lastPathComponent))
+        guard names.contains("manifest.json") else { throw CocoaError(.fileReadCorruptFile) }
+        for old in try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        where kinds.contains(old.pathExtension) && !names.contains(old.lastPathComponent) {
+            try files.removeItem(at: old)
         }
         try files.createDirectory(at: registration.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONSerialization.data(withJSONObject: config, options: .prettyPrinted)
@@ -38,6 +47,12 @@ struct SetupView: View {
     @State private var installed = false
     @State private var copied = false
     @State private var failure: String?
+    // Quits the setup app, or closes the window the menu bar companion opened.
+    private let close: () -> Void
+
+    init(close: @escaping () -> Void = { NSApp.terminate(nil) }) {
+        self.close = close
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -77,7 +92,7 @@ struct SetupView: View {
             HStack {
                 Text("Websites are filtered in enabled Chrome profiles.").font(.callout).foregroundStyle(.secondary)
                 Spacer()
-                Button("Close") { NSApp.terminate(nil) }
+                Button("Close") { close() }
             }
         }
         .tint(Color(red: 0.08, green: 0.39, blue: 0.29))

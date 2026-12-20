@@ -49,7 +49,10 @@ async function blocked(url) {
   const page = await tab(url);
   await page.waitForURL(base + '#blocked');
   await page.locator('body.locked').waitFor();
-  assert.match(await page.locator('#blockedNotice').innerText(), /on your ban list\. It stays blocked until /);
+  assert.match(
+    await page.locator('#blockedNotice').innerText(),
+    /on your ban list\. It stays blocked until /,
+  );
   if (url === 'https://x.com/home') {
     assert.equal(await page.locator('#start').innerText(), 'Return to task →');
     await page.click('#start');
@@ -65,15 +68,26 @@ try {
   if (process.env.FOCUS_SCREENSHOT) await page.screenshot({ path: 'docs/study.png', fullPage: true });
   await page.click('#bans');
   if (process.env.FOCUS_SCREENSHOT) await page.locator('#banList').screenshot({ path: 'docs/sites.png' });
+  await page.fill('#domain', 'localhost');
+  await page.locator('#addSite button').click();
+  await page.locator('#error').filter({ hasText: 'not an IP address or local name' }).waitFor();
   await page.fill('#domain', 'https://www.custom.example.org/something');
   await page.locator('#addSite button').click();
   await page.getByRole('checkbox', { name: 'custom.example.org' }).waitFor();
+  assert(await page.locator('#error').isHidden());
   await page.getByRole('checkbox', { name: /Facebook/ }).click();
+  // An unticked site of your own stays listed while the ban list is open.
+  await page.getByRole('checkbox', { name: 'custom.example.org' }).uncheck();
   await page.click('#showApps');
   assert(await page.getByRole('checkbox', { name: 'Safari' }).isChecked());
+  await page.click('#showSites');
+  await page.getByRole('checkbox', { name: 'custom.example.org' }).check();
+  await page.click('#showApps');
   if (process.env.FOCUS_SCREENSHOT) await page.locator('#banList').screenshot({ path: 'docs/apps.png' });
   await page.click('#saveBans');
   await page.locator('#banList').waitFor({ state: 'hidden' });
+  // App bans need the Mac app, which this profile hasn't connected.
+  assert.match(await page.locator('#coverage').innerText(), /Mac app not connected/);
   const reddit = await tab('https://old.reddit.com/');
   await reddit.locator('#feed').waitFor();
   await page.bringToFront();
@@ -148,8 +162,13 @@ try {
   await tutorial.locator('video').waitFor({ state: 'hidden' });
   // A break keeps the remaining time for later. The ban list stays on.
   assert.equal(await page.locator('#clockLabel').innerText(), 'On a break');
-  assert.match(await page.locator('#promise').innerText(), /stays active until .+ Resume anytime to finish the last 3 hr/);
+  assert.match(
+    await page.locator('#promise').innerText(),
+    /stays active until .+\. (Resume anytime to finish|Resuming finishes) the last 3 hr/,
+  );
   assert.equal(await page.locator('#start').innerText(), 'Resume →');
+  // Take a break disappears, so keyboard focus moves to Resume.
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'start');
   await blocked('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
   await page.click('#start');
   await tutorial.locator('video').waitFor();
@@ -168,6 +187,11 @@ try {
   await task('Two Sum').click();
   await tutorial.locator('video').waitFor();
   await page.click('#stop');
+  await page
+    .locator('#start')
+    .filter({ hasText: /^Start/ })
+    .waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'start');
   const studied = page.locator('#list .task', { hasText: 'Two Sum' }).locator('.spent');
   assert.match(await studied.innerText(), /min$/);
   assert.match(await page.locator('#spent').innerText(), /min studied$/);
@@ -183,7 +207,7 @@ try {
   const lateVideo = 'More videos https://youtu.be/EerdGm-ehJQ';
   await page.fill('#newTasks', lateVideo);
   await page.locator('#newTasks').press('Enter');
-  await page.locator('#error').filter({ hasText: 'after this protected window ends' }).waitFor();
+  await page.locator('#error').filter({ hasText: 'after protection ends' }).waitFor();
   assert.equal(await page.inputValue('#newTasks'), lateVideo);
   await page.fill('#newTasks', '');
   await task('Rehearse a project story').click();
@@ -335,14 +359,31 @@ try {
     await restarted.locator('#blockEffect').innerText(),
     /^Saving extends protection to .+\. It can’t be shortened once it starts\. While this block stays on, protection never ends/,
   );
+  assert.equal(await restarted.locator('#saveBlock').innerText(), 'Save and extend');
   await restarted.click('#cancelBlock');
+  // A block switched on elsewhere while its editor is open is replaced, not added again.
+  await blocks.first().locator('.info').click();
+  await browser.serviceWorkers()[0].evaluate(async () => {
+    const { state } = await chrome.storage.local.get('state');
+    state.schedule[0].on = true;
+    await chrome.storage.local.set({ state });
+  });
+  await restarted.locator('#blocks .block:not(.off)').first().waitFor();
+  await restarted.fill('#blockEnd', '22:15');
+  await restarted.click('#saveBlock');
+  await restarted.locator('#blockDialog').waitFor({ state: 'hidden' });
+  const { state: edited } = await restarted.evaluate(() => chrome.storage.local.get('state'));
+  assert.equal(edited.schedule.length, 3);
+  assert.deepEqual([edited.schedule[0].end, edited.schedule[0].on], ['22:15', true]);
+  // Saving returns focus to the block that was edited.
+  assert.equal(await restarted.evaluate(() => document.activeElement?.dataset.key), 'edit:0');
   // Editing shows the saved dates. Switching the block off or removing it cannot end the protection.
   await blocks.nth(2).locator('.info').click();
   assert.equal(await restarted.locator('#blockHeading').innerText(), 'Edit block');
   assert.equal(await restarted.locator('#calendar [aria-pressed="true"]').count(), 1);
   await restarted.click('#cancelBlock');
   await blocks.nth(2).getByRole('switch').click();
-  await restarted.locator('#blocks .block.off').nth(2).waitFor();
+  await restarted.locator('#blocks .block.off', { hasText: 'Today' }).waitFor();
   restarted.once('dialog', (prompt) => prompt.accept());
   await blocks.nth(2).locator('.remove').click();
   await blocks.nth(2).waitFor({ state: 'detached' });
@@ -352,6 +393,63 @@ try {
   assert(kept.until > Date.now());
   await blocked('https://reddit.com/');
   console.log('A block for today started protection that switching off or removing it could not end');
+  // All-day dates back to back past tomorrow. Tomorrow's is committed, but a later
+  // one carries protection on and says so instead of claiming it changes nothing.
+  await browser.serviceWorkers()[0].evaluate(async () => {
+    const { state } = await chrome.storage.local.get('state');
+    const date = (n) => {
+      const d = new Date();
+      d.setDate(d.getDate() + n);
+      return [d.getFullYear(), d.getMonth() + 1, d.getDate()]
+        .map((x) => String(x).padStart(2, '0'))
+        .join('-');
+    };
+    state.schedule = [1, 2, 3].map((n) => ({
+      days: [],
+      dates: [date(n)],
+      start: '00:00',
+      end: '24:00',
+      on: true,
+    }));
+    await chrome.storage.local.set({ state });
+  });
+  await restarted.reload();
+  await restarted.click('#hours');
+  await blocks.first().locator('.info').click();
+  assert.match(
+    await restarted.locator('#blockEffect').innerText(),
+    /^Protection is already on until .+, so this block changes nothing before then\. It doesn’t run after that\.$/,
+  );
+  await restarted.click('#cancelBlock');
+  for (const index of [1, 2]) {
+    await blocks.nth(index).locator('.info').click();
+    assert.match(
+      await restarted.locator('#blockEffect').innerText(),
+      /^Protection is already on until .+\. This block then keeps it on until .+\.$/,
+    );
+    assert.equal(await restarted.locator('#saveBlock').innerText(), 'Save block');
+    await restarted.click('#cancelBlock');
+  }
+  await restarted.keyboard.press('Escape');
+  console.log('A block that carries protection past tomorrow says so');
+  // A session that runs out, not one that was stopped, ends with a notification.
+  await browser.serviceWorkers()[0].evaluate(async () => {
+    const { state } = await chrome.storage.local.get('state');
+    state.session = { started: Date.now() - 25 * 60000 - 2000, ends: Date.now() - 2000 };
+    await chrome.storage.local.set({ state });
+  });
+  await restarted.reload();
+  await restarted
+    .locator('#start')
+    .filter({ hasText: /^Start/ })
+    .waitFor();
+  let shown = {};
+  for (let i = 0; i < 20 && !shown.session; i++) {
+    shown = await browser.serviceWorkers()[0].evaluate(() => chrome.notifications.getAll());
+    await restarted.waitForTimeout(100);
+  }
+  assert.deepEqual(shown, { session: true });
+  console.log('A session that ran out ended with a notification');
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();

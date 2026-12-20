@@ -1,5 +1,5 @@
-import { dateLabel, hourLabel, list, startLabel, untilLabel } from './format.js';
-import { endOfLock, nextBlock, sameState, type Action, type State } from './policy.js';
+import { capitalize, dateLabel, hourLabel, lasting, list, startLabel, untilLabel } from './format.js';
+import { endOfLock, nextBlock, protectedUntil, type Action, type State } from './policy.js';
 import {
   ALL_DAY,
   addDays,
@@ -7,15 +7,18 @@ import {
   dateKey,
   isAllDay,
   MAX_BLOCKS,
+  MAX_DATES,
   MAX_DAYS_AHEAD,
-  nextStart,
+  nextWindow,
   overnight,
   parseDate,
   startOfDay,
   WEEKDAYS,
   WEEKENDS,
+  wholeDays,
   windows,
   type Block,
+  type Window,
 } from './schedule.js';
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -47,7 +50,9 @@ const sameDays = (a: number[], b: number[]) => a.length === b.length && a.every(
 export function blockDays(block: Block, now = Date.now()) {
   if (block.dates.length) {
     const dates = block.dates.map((key) => dateLabel(parseDate(key)!, now));
-    return dates.length <= 2 ? list(dates) : dates[0] + ' and ' + (dates.length - 1) + ' more dates';
+    return capitalize(
+      dates.length <= 2 ? list(dates) : dates[0] + ' and ' + (dates.length - 1) + ' more dates',
+    );
   }
   const days = week.filter((d) => block.days.includes(d));
   if (sameDays(days, WEEKDAYS)) return 'Weekdays';
@@ -73,14 +78,16 @@ export function blockDays(block: Block, now = Date.now()) {
 export function blockTimes(block: Pick<Block, 'start' | 'end'>) {
   if (isAllDay(block)) return 'All day';
   // A block that ends at 00:00 ends at midnight, at the close of the day it starts.
-  const end = block.end === '00:00' ? 'midnight' : hourLabel(block.end) + (overnight(block) ? ' next day' : '');
+  const end =
+    block.end === '00:00' ? 'midnight' : hourLabel(block.end) + (overnight(block) ? ' next day' : '');
   return hourLabel(block.start) + ' – ' + end;
 }
 
 let current: () => State;
 let send: (action: Action) => Promise<boolean>;
-// The block open in the editor as it was saved, or undefined for a new one.
+// The block open in the editor as it was saved, and where, or undefined for a new one.
 let original: Block | undefined;
+let originalIndex = -1;
 let on = true;
 let once = false;
 let days: number[] = [];
@@ -97,27 +104,39 @@ function startsNow(schedule: Block[]) {
 }
 
 // How back-to-back blocks carry protection on after `end`, as a sentence, or ''.
-// Every day all day never stops: each day that starts locks in the next.
-function afterwards(schedule: Block[], end: number, block: string) {
+// Every day all day never stops: each day that starts locks in the next. Only
+// credit `block` when the protection would end sooner without it.
+function afterwards(schedule: Block[], end: number, block?: Block) {
   const until = continuesUntil(schedule, end);
   if (!until) return '';
-  return (
-    ' While ' +
-    block +
-    ' stays on, protection ' +
-    (until === Infinity
+  const others = block
+    ? continuesUntil(
+        schedule.filter((b) => b !== block),
+        end,
+      )
+    : until;
+  const ends =
+    until === Infinity
       ? 'never ends: each new day locks in the next.'
-      : 'then continues until ' + untilLabel(until) + '.')
+      : 'then continues until ' + untilLabel(until) + '.';
+  return others === until
+    ? ' Your other blocks then keep it on' +
+        (until === Infinity ? ' with no end.' : ' until ' + untilLabel(until) + '.')
+    : ' While this block stays on, protection ' + ends;
+}
+
+// What saving a schedule that starts or extends protection now does, or ''.
+function effect(schedule: Block[], end: number, block?: Block) {
+  if (!end) return '';
+  const lead = current().until > Date.now() ? 'extends protection to ' : 'starts protection now, until ';
+  return (
+    lead + untilLabel(end) + '. It can’t be shortened once it starts.' + afterwards(schedule, end, block)
   );
 }
 
-async function save(schedule: Block[], confirmed = false) {
+async function save(schedule: Block[], confirmed = false, block?: Block) {
   const end = startsNow(schedule);
-  if (end && !confirmed) {
-    const lead = current().until > Date.now() ? 'This extends protection to ' : 'This starts protection now, until ';
-    const more = afterwards(schedule, end, 'the block');
-    if (!confirm(lead + untilLabel(end) + '.' + more + ' A running block can’t be shortened. Continue?')) return false;
-  }
+  if (end && !confirmed && !confirm('This ' + effect(schedule, end, block) + ' Continue?')) return false;
   return send({ type: 'schedule', schedule });
 }
 
@@ -135,7 +154,7 @@ function row(block: Block, index: number) {
   toggle.setAttribute('aria-label', name);
   toggle.onchange = async () => {
     const next = schedule.map((b, i) => (i === index ? { ...b, on: toggle.checked } : b));
-    if (!(await save(next))) toggle.checked = block.on;
+    if (!(await save(next, false, next[index]))) toggle.checked = block.on;
   };
   const info = document.createElement('button');
   info.type = 'button';
@@ -147,10 +166,11 @@ function row(block: Block, index: number) {
   const times = document.createElement('small');
   times.textContent = blockTimes(block) + (block.on ? '' : ' · Off');
   info.append(title, times);
-  info.onclick = () => openEditor(block);
+  info.onclick = () => openEditor(block, index);
   const remove = document.createElement('button');
   remove.type = 'button';
   remove.className = 'remove';
+  remove.dataset.key = 'remove:' + index;
   remove.textContent = '×';
   remove.setAttribute('aria-label', 'Remove ' + name);
   remove.onclick = () => {
@@ -160,36 +180,63 @@ function row(block: Block, index: number) {
   return item;
 }
 
-// Rebuild a list without losing keyboard focus inside it.
-function rebuild(parent: HTMLElement, children: HTMLElement[]) {
+// Rebuild a list without losing keyboard focus inside it. A removed row's control
+// passes focus to the row that takes its place, or to `fallback`.
+function rebuild(parent: HTMLElement, children: HTMLElement[], fallback?: HTMLElement) {
   const active = document.activeElement as HTMLElement | null;
   const key = active && parent.contains(active) ? active.dataset.key : undefined;
   parent.replaceChildren(...children);
-  if (key) parent.querySelector<HTMLElement>('[data-key="' + CSS.escape(key) + '"]')?.focus();
+  if (!key) return;
+  const same = parent.querySelector<HTMLElement>('[data-key="' + CSS.escape(key) + '"]');
+  const kind = parent.querySelectorAll<HTMLElement>('[data-key^="' + CSS.escape(key.split(':')[0]) + ':"]');
+  (same ?? kind[kind.length - 1] ?? fallback)?.focus();
 }
+const addButton = () => get<HTMLButtonElement>('addBlock');
+
+// Where a block's next window starts, worded as the dashboard words it.
+const startsAt = (w: Window, now = Date.now()) => startLabel(w.start, now, wholeDays(w));
 
 function renderList() {
   const s = current();
   const now = Date.now();
-  rebuild(get('blocks'), s.schedule.map(row));
-  get('noBlocks').hidden = !!s.schedule.length;
-  get<HTMLButtonElement>('addBlock').disabled = s.schedule.length >= MAX_BLOCKS;
+  const full = s.schedule.length >= MAX_BLOCKS;
+  addButton().disabled = full;
+  rebuild(
+    get('blocks'),
+    s.schedule.map(row),
+    full ? settings.querySelector<HTMLElement>('.close')! : addButton(),
+  );
+  get('noBlocks').hidden = !!s.schedule.length && !full;
+  text(
+    'noBlocks',
+    full
+      ? 'You have ' + MAX_BLOCKS + ' blocks, the most Focus keeps. Remove one to add another.'
+      : 'No blocks yet.',
+  );
+  // Changes can't end protection before its committed end, but blocks that run
+  // back to back can carry it further.
+  const end = protectedUntil(s, now);
   const next = nextBlock(s, now);
   text(
     'effect',
-    (s.until > now
-      ? 'Protection is on until ' + untilLabel(s.until) + '. Changing or removing blocks can’t shorten it. '
+    (end
+      ? 'Protection is on ' +
+        lasting(end, now) +
+        (end === s.until
+          ? '. Changing or removing blocks can’t shorten it. '
+          : '. Changing or removing blocks can’t end it before ' + untilLabel(s.until, now) + '. ')
       : '') +
       (next
-        ? 'The next block starts ' + startLabel(next) + '.'
-        : s.until > now
+        ? 'The next block starts ' + startsAt(next, now) + '.'
+        : end
           ? ''
           : 'No blocks are coming up. Add one or switch one on.'),
   );
 }
 
-function openEditor(block?: Block) {
+function openEditor(block?: Block, index = -1) {
   original = block;
+  originalIndex = block ? index : -1;
   const draft = block ?? { days: [], dates: [], start: '09:00', end: '17:00', on: true };
   on = draft.on;
   once = draft.dates.length > 0;
@@ -213,6 +260,7 @@ function edited(): Block | string {
   const end = allDay ? ALL_DAY.end : input('blockEnd').value;
   if (!once && !days.length) return 'Choose at least one day.';
   if (once && !dates.size) return 'Choose at least one date.';
+  if (once && dates.size > MAX_DATES) return 'Choose up to ' + MAX_DATES + ' dates for one block.';
   if (!start || !end) return 'Choose a start and an end time.';
   if (start === end) return 'Choose different start and end times, or All day.';
   return {
@@ -224,11 +272,31 @@ function edited(): Block | string {
   };
 }
 
+// Whether `b` is the block the editor opened, perhaps since switched on or off
+// elsewhere or with a date that has passed.
+function sameBlock(b: Block | undefined): boolean {
+  if (!b || !original) return false;
+  return (
+    b.start === original.start &&
+    b.end === original.end &&
+    b.days.join() === original.days.join() &&
+    b.dates.every((d) => original!.dates.includes(d))
+  );
+}
+
+// The schedule with the edited block in place of the one the editor opened. The
+// editor doesn't switch blocks on or off, so the block keeps its switch as it is now.
 function withEdited(block: Block) {
   const schedule = [...current().schedule];
-  const index = original ? schedule.findIndex((b) => sameState(b, original)) : -1;
-  if (index >= 0) schedule[index] = block;
-  else schedule.push(block);
+  const index = !original
+    ? -1
+    : sameBlock(schedule[originalIndex])
+      ? originalIndex
+      : schedule.findIndex(sameBlock);
+  if (index >= 0) {
+    block.on = schedule[index].on;
+    schedule[index] = block;
+  } else schedule.push(block);
   return schedule;
 }
 
@@ -253,7 +321,8 @@ function renderCalendar() {
   text('monthName', month.toLocaleDateString([], { month: 'long', year: 'numeric' }));
   get<HTMLButtonElement>('prevMonth').disabled =
     year * 12 + index <= today.getFullYear() * 12 + today.getMonth();
-  get<HTMLButtonElement>('nextMonth').disabled = year * 12 + index >= last.getFullYear() * 12 + last.getMonth();
+  get<HTMLButtonElement>('nextMonth').disabled =
+    year * 12 + index >= last.getFullYear() * 12 + last.getMonth();
   const cells: HTMLElement[] = week.map((d) => {
     const head = document.createElement('abbr');
     head.textContent = dayName(d, 'narrow');
@@ -268,14 +337,24 @@ function renderCalendar() {
     const button = chip(String(day), 'date:' + key, dates.has(key), () => {
       if (!dates.delete(key)) dates.add(key);
     });
-    button.setAttribute('aria-label', date.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }));
+    button.setAttribute(
+      'aria-label',
+      date.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }),
+    );
     button.disabled = date < today || date > last;
     if (key === dateKey(today)) button.setAttribute('aria-current', 'date');
     cells.push(button);
   }
   rebuild(get('calendar'), cells);
   const picked = [...dates].sort().map((k) => dateLabel(parseDate(k)!));
-  text('picked', picked.length ? list(picked) : 'Choose one or more dates.');
+  text(
+    'picked',
+    picked.length > 6
+      ? picked.length + ' dates, from ' + picked[0] + ' to ' + picked.at(-1)
+      : picked.length
+        ? capitalize(list(picked))
+        : 'Choose one or more dates.',
+  );
 }
 
 function renderEditor() {
@@ -309,29 +388,52 @@ function renderEditor() {
     return;
   }
   const now = Date.now();
+  const s = current();
   const schedule = withEdited(block);
-  const end = on ? startsNow(schedule) : 0;
+  const end = block.on ? startsNow(schedule) : 0;
   // When this block runs, even if it is switched off.
   const probe = [{ ...block, on: true }];
-  const next = nextStart(probe, now);
+  const next = nextWindow(probe, now);
   const running = windows(probe, addDays(startOfDay(now), -1), 3).some((w) => w.start <= now && w.end > now);
+  // How long protection lasts without this block, which may be what carries it
+  // on, and with it. Saving first commits the windows the stored blocks started.
+  const committed = endOfLock(s, now);
+  const base = protectedUntil({ until: committed, schedule: schedule.filter((b) => b !== block) }, now);
+  const until = protectedUntil({ until: endOfLock({ until: committed, schedule }, now), schedule }, now);
+  const after = until && until !== Infinity ? nextWindow(probe, until - 1) : undefined;
   // A one-time block whose last window has ended would vanish on save.
   button.disabled = !next && !running;
-  button.textContent = end ? 'Save and start now' : 'Save block';
+  button.textContent = end ? (s.until > now ? 'Save and extend' : 'Save and start now') : 'Save block';
+  // What the block does while protection is on, or when it starts.
+  const effectWhileOn = () => {
+    if (until > base)
+      return (
+        (base
+          ? 'Protection is already on ' + lasting(base, now) + '. This block then keeps it on '
+          : 'This block keeps protection on ') +
+        lasting(until, now) +
+        '.'
+      );
+    if (!running && !(next && next.start < until))
+      return 'It starts ' + startsAt(next!, now) + (isAllDay(block) ? ' and runs all day.' : '.');
+    const on = 'Protection is already on ' + lasting(until, now);
+    if (running && !after) return on + ', which covers it.';
+    if (until === Infinity) return on + ', so this block changes nothing for now.';
+    return (
+      on +
+      ', so this block changes nothing before then.' +
+      (after ? ' After that, it starts ' + startsAt(after, now) + '.' : ' It doesn’t run after that.')
+    );
+  };
   text(
     'blockEffect',
     !next && !running
       ? 'That time has already passed. Choose a later time or another date.'
-      : !on
+      : !block.on
         ? 'This block is off. Switch it on in the list when you want it.'
         : end
-          ? (current().until > now ? 'Saving extends protection to ' : 'Saving starts protection now, until ') +
-            untilLabel(end) +
-            '. It can’t be shortened once it starts.' +
-            afterwards(schedule, end, 'this block')
-          : running
-            ? 'It is already covered by the protection that runs until ' + untilLabel(current().until) + '.'
-            : 'It starts ' + startLabel(next!) + (isAllDay(block) ? ' and runs all day.' : '.'),
+          ? 'Saving ' + effect(schedule, end, block)
+          : effectWhileOn(),
   );
 }
 
@@ -366,7 +468,12 @@ export function initHours(state: () => State, sender: (action: Action) => Promis
     event.preventDefault();
     const block = edited();
     if (typeof block === 'string') return;
-    if (await save(withEdited(block), true)) editor.close();
+    const schedule = withEdited(block);
+    if (!(await save(schedule, true, block))) return;
+    editor.close();
+    // The row that opened the editor was rebuilt. Return to the saved block.
+    const index = schedule.indexOf(block);
+    (get('blocks').querySelector<HTMLElement>('[data-key="edit:' + index + '"]') ?? addButton()).focus();
   };
   return {
     open() {

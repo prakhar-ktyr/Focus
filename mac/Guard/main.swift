@@ -66,8 +66,7 @@ final class AppGuard: NSObject, NSApplicationDelegate {
             lastStatus = ""
             return
         }
-        let detail = end.map { "Apps blocked until " + AppPolicy.until($0) }
-            ?? "Scheduled app protection"
+        let detail = rules.status(at: Date())
         guard detail != lastStatus else { return }
         lastStatus = detail
         let item = status ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -75,11 +74,17 @@ final class AppGuard: NSObject, NSApplicationDelegate {
         item.button?.image = NSImage(systemSymbolName: "shield.lefthalf.filled", accessibilityDescription: "Focus")
         let menu = NSMenu()
         menu.addItem(withTitle: detail, action: nil, keyEquivalent: "")
-        menu.addItem(withTitle: "Open Chrome to manage Focus", action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "Open Chrome to manage Focus", action: #selector(openChrome), keyEquivalent: "").target = self
+        // Chrome starts app protection again when it reconnects to Focus.
         if end == nil {
-            menu.addItem(withTitle: "Quit app protection", action: #selector(quit), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Quit until Chrome reconnects", action: #selector(quit), keyEquivalent: "").target = self
         }
         item.menu = menu
+    }
+
+    @objc private func openChrome() {
+        guard let chrome = workspace.urlForApplication(withBundleIdentifier: "com.google.Chrome") else { return }
+        workspace.openApplication(at: chrome, configuration: NSWorkspace.OpenConfiguration())
     }
 
     @objc private func quit() {

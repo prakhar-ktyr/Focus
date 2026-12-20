@@ -3,7 +3,9 @@
   const page = globalThis as typeof globalThis & { focusGuardLoaded?: boolean };
   if (page.focusGuardLoaded) return;
   page.focusGuardLoaded = true;
-  type Guard = { sites: string[]; until: number; lesson: string; ends?: number };
+  // `lasts` is when protection really ends, or -1 while blocks keep it on with no end.
+  // Workers before Focus 0.6 sent only `until`.
+  type Guard = { sites: string[]; until: number; lasts?: number; lesson: string; ends?: number };
   let state: Guard | undefined;
   let mode = '';
   let timer: number | undefined;
@@ -66,7 +68,9 @@
       state?.lesson && location.href === state.lesson && (state.ends ?? 0) > now && window === top;
     const hostname = location.hostname.toLowerCase().replace(/[.]$/, '');
     const listed = state?.sites.some((d) => hostname === d || hostname.endsWith('.' + d));
-    const next = !state || !listed || state.until <= now ? 'free' : allowed ? 'lesson' : 'blocked';
+    const end = state?.lasts ?? state?.until ?? 0;
+    const over = !state?.until || (end !== -1 && end <= now);
+    const next = !state || !listed || over ? 'free' : allowed ? 'lesson' : 'blocked';
     if (next !== mode) {
       mode = next;
       cover.remove();
@@ -83,7 +87,12 @@
         document.querySelectorAll('audio,video').forEach((m) => (m as HTMLMediaElement).pause());
       }
     }
-    if (mode === 'blocked' && state) text.textContent = 'Feeds are off until ' + until(state.until);
+    if (mode === 'blocked')
+      text.textContent =
+        'This site is on your ban list. ' +
+        (end === -1
+          ? 'Your blocks keep it blocked with no end set.'
+          : 'It stays blocked until ' + until(end) + '.');
   }
 
   function sync(next: Guard | null) {
@@ -91,7 +100,9 @@
     state = next;
     render();
     window.clearTimeout(timer);
-    const boundary = Math.min(...[next.ends, next.until].filter((n): n is number => !!n && n > Date.now()));
+    const boundary = Math.min(
+      ...[next.ends, next.until, next.lasts].filter((n): n is number => !!n && n > Date.now()),
+    );
     if (Number.isFinite(boundary)) timer = window.setTimeout(refresh, boundary - Date.now() + 10);
   }
   function refresh() {

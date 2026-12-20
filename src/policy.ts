@@ -1,8 +1,9 @@
 import { defaultBans, domains, hasBanLists, includesSite, validateBans, type Bans } from './bans.js';
 import {
   addDays,
+  continuesUntil,
   fromLegacy,
-  nextStart,
+  nextWindow,
   prune,
   startOfDay,
   validateSchedule,
@@ -11,6 +12,7 @@ import {
   WEEKENDS,
   type LegacySchedule,
   type Schedule,
+  type Window,
 } from './schedule.js';
 export { nextStart } from './schedule.js';
 // `spent` is the task's study time in milliseconds.
@@ -43,7 +45,7 @@ export type State = {
 
 // The dashboard compares this with the running worker. Chrome can serve new
 // files to a page while the previous service worker is still running.
-export const API = 6;
+export const API = 7;
 // There is no early unlock, so cap a single session to limit a mistyped length.
 export const MIN_MINUTES = 5;
 export const MAX_MINUTES = 8 * 60;
@@ -95,8 +97,11 @@ export const initial = (): State => ({
   history: [],
 });
 
+// A trailing dot names the same host, as in youtube.com. for youtube.com.
+const hostOf = (url: URL) => url.hostname.toLowerCase().replace(/\.$/, '');
+
 function youTubeID(url: URL): string | undefined {
-  const host = url.hostname.replace(/^(www|m)\./, '');
+  const host = hostOf(url).replace(/^(www|m)\./, '');
   const id =
     host === 'youtu.be'
       ? url.pathname.slice(1)
@@ -119,6 +124,17 @@ export function videoID(link: string): string {
 
 export const watchURL = (id: string) => 'https://www.youtube.com/watch?v=' + id;
 const lessonHost = new URL(watchURL('')).hostname;
+// Lessons get around a YouTube ban, so they only need limits while YouTube is banned.
+export const youTubeBanned = (bans: Bans) => includesSite(lessonHost, domains(bans));
+
+// Whether a task's link opens a site on the ban list.
+export function bannedLink(link: string, bans: Bans): boolean {
+  try {
+    return includesSite(hostOf(new URL(link)), domains(bans));
+  } catch {
+    return false;
+  }
+}
 
 // chrome.storage returns objects with sorted keys, so compare without key order.
 const sortedKeys = (_: string, value: unknown) =>
@@ -167,10 +183,10 @@ function linkTitle(link: string): string {
 export function parseTasks(text: string): NewTask[] {
   const tasks: NewTask[] = [];
   for (const raw of text.split(/\r?\n/)) {
-    // Accept pasted bullets and checklists.
+    // Accept pasted bullets, numbered lists and checklists.
     let line = raw
       .trim()
-      .replace(/^[-*•]\s+/, '')
+      .replace(/^([-*•]|\d{1,3}[.)])\s+/, '')
       .replace(/^\[[ xX]?\]\s+/, '');
     let url = '';
     const markdown = line.match(markdownLink);
@@ -199,10 +215,14 @@ export function lesson(state: State): string | undefined {
   return state.extra && state.extra.task === task?.id ? state.extra.video : task?.video;
 }
 
-// Start and Return to task open the task's resource, or else its lesson.
-export function studyLink(state: State): string {
+// Start and Return to task open the task's resource, or else its lesson. While
+// protection is on, a link saved before its site was banned would only show the
+// blocked page. Start turns protection on before it opens the link.
+export function studyLink(state: State, now: number): string {
   const video = lesson(state);
-  return currentTask(state)?.url || (video ? watchURL(video) : '');
+  const url = currentTask(state)?.url ?? '';
+  const blocked = state.until > now && bannedLink(url, state.bans);
+  return (url && !blocked ? url : '') || (video ? watchURL(video) : '');
 }
 
 // A task's study time, including the running session's part not yet added to it.
@@ -237,10 +257,19 @@ export function endOfLock(s: Pick<State, 'until' | 'schedule'>, now: number, pro
   return end > now ? end : 0;
 }
 
-// The next block to start once protection ends. One that starts just as it ends
-// counts, as the next day's all-day block does at midnight.
-export function nextBlock(s: Pick<State, 'until' | 'schedule'>, now: number) {
-  return nextStart(s.schedule, Math.max(now, s.until - 1));
+// When protection really ends: its committed end, carried on by blocks that run
+// back to back. Infinity when they never stop, as every day all day does. 0 when off.
+// `until` can be a proposed end, such as where a session would end.
+export function protectedUntil(s: Pick<State, 'until' | 'schedule'>, now: number, until = s.until): number {
+  if (until <= now) return 0;
+  return Math.max(until, continuesUntil(s.schedule, until));
+}
+
+// The next block to start once protection ends. A block that starts just as it
+// ends carries it on, so the next one starts after that run.
+export function nextBlock(s: Pick<State, 'until' | 'schedule'>, now: number): Window | undefined {
+  const end = protectedUntil(s, now);
+  return end === Infinity ? undefined : nextWindow(s.schedule, Math.max(now, end - 1));
 }
 
 // Study time is the unpaused part of a session, up to its end.
@@ -313,8 +342,9 @@ function migrate(stored: StoredState): State {
 // the task's lesson. `saved` is the lesson the task already has.
 function checkTask(input: NewTask, s: State, saved?: string): Omit<Task, 'id'> {
   const [title, note, url] = [input.title, input.note, input.url].map((v) => String(v ?? '').trim());
-  if (!title || title.length > 100) throw Error('Keep each task title under 100 characters.');
-  if (note.length > 280) throw Error('Keep the next step under 280 characters.');
+  if (!title) throw Error('Enter a task title.');
+  if (title.length > 100) throw Error('Shorten the title to 100 characters or fewer.');
+  if (note.length > 280) throw Error('Shorten the next step to 280 characters or fewer.');
   if (url) {
     let parsed: URL;
     try {
@@ -323,17 +353,18 @@ function checkTask(input: NewTask, s: State, saved?: string): Omit<Task, 'id'> {
       throw Error('Use a full web address that starts with https://.');
     }
     if (url.length > 2048) throw Error('Use a shorter web address.');
-    if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password)
-      throw Error('Use a web address without sign-in information.');
+    if (!['https:', 'http:'].includes(parsed.protocol))
+      throw Error('Use a web address that starts with https://.');
+    if (parsed.username || parsed.password) throw Error('Use a web address without sign-in information.');
     const banned = domains(s.bans);
     const video = youTubeID(parsed);
-    if (video && includesSite(lessonHost, banned)) {
-      // A new lesson mid-window would get around the one extra lesson per window.
-      if (s.until && video !== saved) throw Error('Save YouTube lessons after this protected window ends.');
+    if (video && youTubeBanned(s.bans)) {
+      // A new lesson during protection would get around the one extra lesson.
+      if (s.until && video !== saved) throw Error('You can save new YouTube lessons after protection ends.');
       return { title, note, url: '', video };
     }
-    if (includesSite(parsed.hostname, banned)) {
-      const host = parsed.hostname.replace(/^www\./, '');
+    if (includesSite(hostOf(parsed), banned)) {
+      const host = hostOf(parsed).replace(/^www\./, '');
       throw Error(
         includesSite(host, ['youtube.com', 'youtu.be'])
           ? 'Link to one YouTube video with a youtube.com/watch or youtu.be link.'
@@ -373,8 +404,23 @@ export function update(current: StoredState, action: Action, now: number): State
     case 'read':
       break;
     case 'bans':
-      if (s.until) throw Error('Edit the ban list after this protected window ends.');
+      if (s.until) throw Error('You can edit the ban list after protection ends.');
       s.bans = validateBans(action.bans);
+      // A YouTube video saved as a plain link becomes the task's lesson, as it
+      // would if it were added now, so Start can still open it.
+      if (youTubeBanned(s.bans))
+        for (const t of s.tasks) {
+          let video: string | undefined;
+          try {
+            video = t.url ? youTubeID(new URL(t.url)) : undefined;
+          } catch {
+            /* Not a web address. */
+          }
+          if (video && !t.video) {
+            t.video = video;
+            t.url = '';
+          }
+        }
       break;
     case 'schedule':
       // A running block keeps its end. Only later windows change.
@@ -451,16 +497,18 @@ export function update(current: StoredState, action: Action, now: number): State
     case 'video': {
       const video = videoID(action.link);
       if (!task) throw Error('Select a task first.');
-      if (!s.until) task.video = video;
+      if (!s.until || !youTubeBanned(s.bans)) task.video = video;
       else {
         if (!s.session || s.session.pausedAt) throw Error('Start studying to add a lesson.');
-        if (s.extra) throw Error('The extra lesson for this window is already set.');
+        if (s.extra)
+          throw Error('You already chose an extra lesson. You can choose another after protection ends.');
+        if (task.video) throw Error('This task’s lesson stays fixed until protection ends.');
         s.extra = { task: task.id, video };
       }
       break;
     }
     case 'removeVideo':
-      if (s.until) throw Error('Saved lessons stay fixed during protected hours.');
+      if (s.until && youTubeBanned(s.bans)) throw Error('Saved lessons stay fixed until protection ends.');
       if (task) delete task.video;
       break;
     default:

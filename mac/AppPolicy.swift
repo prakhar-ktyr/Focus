@@ -22,6 +22,11 @@ struct AppPolicy: Codable, Equatable {
     let schedule: Schedule?
     let windows: [Window]?
     let owner: Int32
+    /// The Chrome profile whose companion wrote these rules. Focus.app serves one at a time.
+    var profile: String? = nil
+
+    /// A window that ends here never ends: its blocks run back to back. The latest JavaScript date.
+    static let noEnd = 8.64e15
 
     func end(at date: Date, calendar: Calendar = .current) -> Date? {
         var end = Date(timeIntervalSince1970: until / 1000)
@@ -49,6 +54,28 @@ struct AppPolicy: Codable, Equatable {
         let now = Date().timeIntervalSince1970 * 1000
         return !apps.isEmpty && (until > now || schedule?.weekdays.enabled == true ||
                                  schedule?.weekends.enabled == true || (windows ?? []).contains { $0.end > now })
+    }
+
+    /// The helper's menu line: until when apps are blocked, or when the next block starts.
+    func status(at date: Date, calendar: Calendar = .current) -> String {
+        if let end = end(at: date, calendar: calendar) {
+            return end.timeIntervalSince1970 * 1000 >= Self.noEnd
+                ? "Apps blocked while your blocks stay on"
+                : "Apps blocked until " + Self.until(end, now: date, calendar: calendar)
+        }
+        let now = date.timeIntervalSince1970 * 1000
+        guard let next = (windows ?? []).map(\.start).filter({ $0 > now }).min() else { return "Scheduled app protection" }
+        return "Next block starts " + Self.starts(Date(timeIntervalSince1970: next / 1000), now: date, calendar: calendar)
+    }
+
+    /// When something starts: "today at 9:00 PM", "tomorrow at 6:00 AM", "Sat at 9:00 AM" or "Dec 28 at 9:00 AM".
+    static func starts(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now),
+                                           to: calendar.startOfDay(for: date)).day ?? 0
+        let day = days <= 0 ? "today" : days == 1 ? "tomorrow"
+            : days < 7 ? date.formatted(.dateTime.weekday(.abbreviated))
+            : date.formatted(.dateTime.month(.abbreviated).day())
+        return day + " at " + date.formatted(date: .omitted, time: .shortened)
     }
 
     /// When protection ends, worded as the dashboard words it: "9:30 PM", "9:30 PM tomorrow",

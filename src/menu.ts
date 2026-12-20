@@ -1,16 +1,31 @@
 import { appIDs } from './bans.js';
 import { currentTask, endOfLock, studyLink, type Action, type State } from './policy.js';
-import { upcoming } from './schedule.js';
+import { continuesUntil, upcoming } from './schedule.js';
+import { promiseText, statusText } from './words.js';
 
 let port: chrome.runtime.Port | undefined;
 let ready = false;
 let version = 0;
 let last = '';
+// Names this Chrome profile to Focus.app, which protects apps for one profile at a time.
+let profile = '';
+// The end of a run of blocks with no end: the latest time a date can hold.
+export const NO_END = 8.64e15;
 type Options = {
   dispatch: (action: Action) => Promise<State>;
   dashboard: () => Promise<unknown>;
   openResource: (url: string) => Promise<void>;
 };
+
+// The helper blocks apps in these windows while Chrome is closed. Blocks that run
+// back to back can carry the last one past these weeks, so it keeps its real end.
+export function helperWindows(state: State, now: number) {
+  const windows = upcoming(state.schedule, now);
+  const final = windows.at(-1);
+  const end = final ? continuesUntil(state.schedule, final.end) : 0;
+  if (final && end) final.end = end === Infinity ? NO_END : end;
+  return windows;
+}
 
 export function notifyMenu(state: State) {
   if (!port || !ready) return;
@@ -18,10 +33,9 @@ export function notifyMenu(state: State) {
   const task = currentTask(state);
   const snapshot = {
     apps: appIDs(state.bans),
-    // The helper blocks apps in these windows while Chrome is closed. Companions
-    // from Focus 0.4 and earlier need weekday and weekend hours instead, so they
-    // report app protection as unavailable until Focus.app is updated.
-    windows: upcoming(state.schedule, now),
+    // Companions from Focus 0.4 and earlier need weekday and weekend hours instead,
+    // so they report app protection as unavailable until Focus.app is updated.
+    windows: helperWindows(state, now),
     title: task?.title ?? '',
     note: task?.note ?? '',
     until: state.until,
@@ -30,6 +44,11 @@ export function notifyMenu(state: State) {
     proposedEnd: endOfLock(state, now, now + 600000),
     minutes: state.minutes,
     plannedEnd: endOfLock(state, now, now + state.minutes * 60000),
+    // The menu bar shows what the dashboard says. Relative days such as
+    // "tomorrow" change at midnight. The worker's minute alarm then sends them.
+    status: statusText(state, now),
+    promise: promiseText(state, state.minutes, now),
+    profile,
   };
   const next = JSON.stringify({
     ...snapshot,
@@ -42,14 +61,15 @@ export function notifyMenu(state: State) {
   }
 }
 
+// Companions from Focus 0.5 on speak version 2 or later.
 export function pickApp() {
-  if (!ready || !port || version !== 2) return false;
+  if (!ready || !port || version < 2) return false;
   port.postMessage({ type: 'pick' });
   return true;
 }
 export async function hideMenu(state: State) {
   if (state.until) return;
-  if (ready && port && version === 2) port.postMessage({ type: 'disconnect' });
+  if (ready && port && version >= 2) port.postMessage({ type: 'disconnect' });
   else await disconnect();
 }
 async function disconnect() {
@@ -57,12 +77,25 @@ async function disconnect() {
   port?.disconnect();
   port = undefined;
   ready = false;
-  await chrome.storage.session.set({ menu: 'off', macVersion: 0, guardStatus: false });
+  await chrome.storage.session.set({ menu: 'off', macVersion: 0, guardStatus: false, guardReason: '' });
+}
+
+// Start a new companion, such as an updated Focus.app, without changing app protection.
+export async function reconnectMenu(options: Options) {
+  port?.disconnect();
+  port = undefined;
+  ready = false;
+  await connectMenu(options);
 }
 
 export async function connectMenu({ dispatch, dashboard, openResource }: Options) {
   if (port) return;
   last = '';
+  if (!profile) {
+    const stored = (await chrome.storage.local.get('profile')).profile;
+    profile = typeof stored === 'string' && stored ? stored : crypto.randomUUID();
+    if (profile !== stored) await chrome.storage.local.set({ profile });
+  }
   await chrome.storage.session.set({ menu: 'connecting' });
   const connection = chrome.runtime.connectNative('com.prakharktyr.focus');
   port = connection;
@@ -88,6 +121,8 @@ export async function connectMenu({ dispatch, dashboard, openResource }: Options
           menu: 'connected',
           macVersion: version,
           guardStatus: message.guard === true,
+          // Why app protection is unavailable, from companions that say.
+          guardReason: typeof message.reason === 'string' ? message.reason.slice(0, 200) : '',
         });
         break;
       case 'hide':
@@ -110,11 +145,11 @@ export async function connectMenu({ dispatch, dashboard, openResource }: Options
       case 'start': {
         // Only a companion that shows the length sends one.
         const minutes = Number.isInteger(message.minutes) ? message.minutes : 10;
-        const state = await dispatch(type === 'start' ? { type, minutes } : { type }).catch(() =>
-          dispatch({ type: 'read' }),
-        );
-        const url = studyLink(state);
+        const state = await dispatch(type === 'start' ? { type, minutes } : { type }).catch(() => undefined);
+        // A start that failed, such as one already running, opens nothing.
+        const url = state ? studyLink(state, Date.now()) : '';
         if ((type === 'start' || type === 'resume') && url) await openResource(url);
+        if (!state) await dispatch({ type: 'read' });
         break;
       }
     }

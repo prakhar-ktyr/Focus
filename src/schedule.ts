@@ -58,24 +58,35 @@ export function windowOn(block: Block, date: Date): Window {
 }
 
 // Windows of enabled blocks that start on `count` days from `first`, earliest first.
+// A time that daylight saving skips moves an hour later, so a block inside the
+// skipped hour can end before it starts. It does not run that day.
 export function windows(schedule: Schedule, first: Date, count: number): Window[] {
   const list: Window[] = [];
   for (let i = 0; i < count; i++) {
     const date = addDays(first, i);
-    for (const block of schedule) if (block.on && appliesOn(block, date)) list.push(windowOn(block, date));
+    for (const block of schedule) {
+      if (!block.on || !appliesOn(block, date)) continue;
+      const w = windowOn(block, date);
+      if (w.end > w.start) list.push(w);
+    }
   }
   return list.sort((a, b) => a.start - b.start);
 }
 
-// The first scheduled start after `after`.
-export function nextStart(schedule: Schedule, after: number): number | undefined {
+// A window from one midnight to another, as all-day blocks run.
+export const wholeDays = (w: Window) =>
+  startOfDay(w.start).getTime() === w.start && startOfDay(w.end).getTime() === w.end;
+
+// The first scheduled window that starts after `after`.
+export function nextWindow(schedule: Schedule, after: number): Window | undefined {
   if (!schedule.some((block) => block.on)) return;
   const today = startOfDay(after);
   for (let i = 0; i <= MAX_DAYS_AHEAD; i++) {
-    const start = windows(schedule, addDays(today, i), 1).find((w) => w.start > after)?.start;
-    if (start) return start;
+    const next = windows(schedule, addDays(today, i), 1).find((w) => w.start > after);
+    if (next) return next;
   }
 }
+export const nextStart = (schedule: Schedule, after: number) => nextWindow(schedule, after)?.start;
 
 // Windows that have not ended, joined where they overlap or touch, for the coming days.
 export function upcoming(schedule: Schedule, now: number, days = HELPER_DAYS): Window[] {
@@ -91,10 +102,20 @@ export function upcoming(schedule: Schedule, now: number, days = HELPER_DAYS): W
 
 // Where back-to-back blocks carry protection on from `end` without a break: the end
 // of that run, Infinity when it never stops, as every day all day does, or 0.
+// Windows come in order of their start, so the first one after a gap ends the run.
 export function continuesUntil(schedule: Schedule, end: number): number {
-  const run = upcoming(schedule, end, MAX_DAYS_AHEAD + 1).find((w) => w.start <= end);
-  if (!run || run.end <= end) return 0;
-  return run.end > addDays(startOfDay(end), MAX_DAYS_AHEAD).getTime() ? Infinity : run.end;
+  if (!schedule.some((block) => block.on)) return 0;
+  const first = addDays(startOfDay(end), -1);
+  const limit = addDays(startOfDay(end), MAX_DAYS_AHEAD).getTime();
+  let reach = end;
+  for (let i = 0; i <= MAX_DAYS_AHEAD + 1; i++) {
+    for (const w of windows(schedule, addDays(first, i), 1)) {
+      if (w.start > reach) return reach > end ? reach : 0;
+      reach = Math.max(reach, w.end);
+      if (reach > limit) return Infinity;
+    }
+  }
+  return reach > end ? reach : 0;
 }
 
 // Drop the dates whose window has ended, and one-time blocks with none left.

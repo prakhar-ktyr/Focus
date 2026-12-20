@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, rm, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { randomUUID } from 'node:crypto';
 
 const profile = await mkdtemp(join(tmpdir(), 'focus-bridge-'));
 const extension = join(profile, 'Extension');
@@ -28,9 +29,23 @@ try {
     check,
   ]);
   execFileSync(check, { stdio: 'inherit' });
+  // A copy of the app whose helper has its own bundle ID. LaunchServices would
+  // otherwise hand this test a FocusGuard that is already running for real use.
+  const app = join(profile, 'Focus.app');
+  const helper = join(app, 'Contents/Helpers/FocusGuard.app');
+  execFileSync('ditto', [resolve('dist/Focus.app'), app]);
+  execFileSync('plutil', [
+    '-replace',
+    'CFBundleIdentifier',
+    '-string',
+    'com.example.focus-test.' + randomUUID(),
+    join(helper, 'Contents/Info.plist'),
+  ]);
+  execFileSync('codesign', ['--force', '--sign', '-', helper]);
+  execFileSync('codesign', ['--force', '--sign', '-', app]);
   const prepare = join(profile, 'prepare');
   execFileSync('swiftc', ['-parse-as-library', 'mac/Setup.swift', 'tests/Prepare.swift', '-o', prepare]);
-  execFileSync(prepare, [resolve('dist/Focus.app'), profile]);
+  execFileSync(prepare, [app, profile]);
   const fake = join(profile, 'Fixture.app/Contents');
   const exe = join(fake, 'MacOS/Fixture');
   await mkdir(join(fake, 'MacOS'), { recursive: true });
@@ -117,5 +132,11 @@ try {
 } finally {
   fixture?.kill();
   await browser?.close();
+  // Stop the copy's companion and helper, which run from this profile only.
+  try {
+    execFileSync('pkill', ['-f', join(profile, 'Focus.app')]);
+  } catch {
+    /* Nothing left running. */
+  }
   await rm(profile, { recursive: true, force: true });
 }

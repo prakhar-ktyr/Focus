@@ -10,14 +10,22 @@ import {
   type Bans,
   type AppEntry,
 } from './bans.js';
-import type { Action, State } from './policy.js';
+import { untilLabel } from './format.js';
+import { protectedUntil, type Action, type State } from './policy.js';
 
 const get = (id: string) => document.getElementById(id)!;
 const modal = get('banList') as HTMLDialogElement;
 const siteInput = get('domain') as HTMLInputElement;
 let draft: Bans;
+// Sites and apps outside the built-in groups stay listed when unticked, until the dialog closes.
+let customSites: string[] = [];
+let customApps: AppEntry[] = [];
 let locked = false;
+// When the ban list can be edited again, or Infinity while blocks run back to back.
+let lockedUntil = 0;
 let apps = false;
+const builtInSite = (id: string) => siteGroups.some((g) => g[1] === id);
+const builtInApp = (id: string) => [...browserGroups, ...appGroups].some((g) => g[1] === id);
 
 function option(
   parent: HTMLElement,
@@ -71,7 +79,11 @@ function render() {
     (apps
       ? 'The Mac companion hides selected apps during protection. Chrome stays available.'
       : 'Each site includes its subdomains. Blocking YouTube still allows a chosen tutorial during study.') +
-    (locked ? ' Edit after this window ends.' : '');
+    (!locked
+      ? ''
+      : lockedUntil === Infinity
+        ? ' You can edit it once protection ends.'
+        : ' You can edit it after ' + untilLabel(lockedUntil) + '.');
   const site = (parent: HTMLElement, name: string, id: string, subtitle: string) =>
     option(parent, name, subtitle, draft.sites.includes(id), (on) => {
       draft.sites = draft.sites.filter((x) => x !== id);
@@ -89,18 +101,16 @@ function render() {
       },
     );
   if (!apps) {
-    const extra = draft.sites.filter((d) => !siteGroups.some((g) => g[1] === d));
-    if (extra.length) {
+    if (customSites.length) {
       const custom = group('Your sites');
-      for (const d of extra) site(custom, d, d, '');
+      for (const d of customSites) site(custom, d, d, '');
     }
     const common = group('Social and streaming');
     for (const [name, id, ...aliases] of siteGroups) site(common, name, id, [id, ...aliases].join(', '));
   } else {
-    const extra = draft.apps.filter((a) => ![...browserGroups, ...appGroups].some((g) => g[1] === a.id));
-    if (extra.length) {
+    if (customApps.length) {
       const custom = group('Your apps');
-      for (const entry of extra) app(custom, entry);
+      for (const entry of customApps) app(custom, entry);
     }
     for (const [label, items] of [
       ['Other browsers', browserGroups],
@@ -121,7 +131,10 @@ export function initBanList(
     const state = current();
     if (!state) return;
     draft = structuredClone(state.bans);
+    customSites = draft.sites.filter((d) => !builtInSite(d));
+    customApps = draft.apps.filter((a) => !builtInApp(a.id));
     locked = !!state.until;
+    lockedUntil = protectedUntil(state, Date.now());
     apps = false;
     get('error').hidden = true;
     siteInput.value = '';
@@ -130,10 +143,12 @@ export function initBanList(
   };
   get('showSites').onclick = () => {
     apps = false;
+    get('error').hidden = true;
     render();
   };
   get('showApps').onclick = () => {
     apps = true;
+    get('error').hidden = true;
     render();
   };
   get('defaultBans').onclick = () => {
@@ -143,6 +158,7 @@ export function initBanList(
   function addSite() {
     const site = normalizeSite(siteInput.value);
     if (!draft.sites.includes(site)) draft.sites.unshift(site);
+    if (!builtInSite(site) && !customSites.includes(site)) customSites.unshift(site);
     siteInput.value = '';
     get('error').hidden = true;
     render();
@@ -166,8 +182,10 @@ export function initBanList(
     try {
       const group = [...browserGroups, ...appGroups].find((g) => g.slice(1).includes(entry.id));
       const id = group?.[1] ?? entry.id;
+      const name = group?.[0] ?? entry.name;
       if (!draft.apps.some((a) => a.id === id))
-        draft = validateBans({ ...draft, apps: [...draft.apps, { name: group?.[0] ?? entry.name, id }] });
+        draft = validateBans({ ...draft, apps: [...draft.apps, { name, id }] });
+      if (!group && !customApps.some((a) => a.id === id)) customApps.unshift({ id, name });
       get('error').hidden = true;
       render();
     } catch (err) {
