@@ -483,14 +483,47 @@ try {
   await free.locator('#feed').waitFor({ state: 'hidden' });
   assert.match(await blocks.nth(2).innerText(), /Today\s+All day/);
   assert.match(await restarted.locator('#effect').innerText(), /Protection is on until midnight/);
-  // Every day, all day, would extend protection through tomorrow and then never let it end.
+  // Tomorrow and the day after: their date keys and weekday names, as the dashboard sees them.
+  const ahead = await restarted.evaluate(() =>
+    [1, 2].map((n) => {
+      const d = new Date();
+      d.setDate(d.getDate() + n);
+      const key = [d.getFullYear(), d.getMonth() + 1, d.getDate()]
+        .map((x) => String(x).padStart(2, '0'))
+        .join('-');
+      return { key, name: d.toLocaleDateString([], { weekday: 'long' }) };
+    }),
+  );
+  const later = ', then each later day locks in when the day before it begins.';
+  // Every day, all day, would lock in protection through tomorrow and then never let it end.
   await restarted.click('#addBlock');
   await restarted.click('[data-days="0,1,2,3,4,5,6"]');
   await restarted.check('#allDay');
-  assert.match(
+  assert.equal(
     await restarted.locator('#blockEffect').innerText(),
-    /^Saving extends protection to .+\. It can’t be shortened once it starts\. While this block stays on, protection never ends/,
+    'Saving keeps protection on with no end while this block stays on. It’s locked in right away until the end of ' +
+      ahead[0].name +
+      later,
   );
+  assert.equal(await restarted.locator('#saveBlock').innerText(), 'Save and extend');
+  await restarted.click('#cancelBlock');
+  // Tomorrow and the day after, all day, say first that protection lasts to the end of the
+  // day after. Saving locks in tomorrow at once, and the day after only once tomorrow begins.
+  const extension =
+    'extends protection to the end of ' +
+    ahead[1].name +
+    '. It’s locked in right away until the end of ' +
+    ahead[0].name +
+    later;
+  await restarted.click('#addBlock');
+  await restarted.click('#once');
+  for (const { key } of ahead) {
+    const day = restarted.locator(`#calendar [data-key="date:${key}"]`);
+    if (!(await day.count())) await restarted.click('#nextMonth');
+    await day.click();
+  }
+  await restarted.check('#allDay');
+  assert.equal(await restarted.locator('#blockEffect').innerText(), 'Saving ' + extension);
   assert.equal(await restarted.locator('#saveBlock').innerText(), 'Save and extend');
   await restarted.click('#cancelBlock');
   // A block switched on elsewhere while its editor is open is replaced, not added again.
@@ -525,6 +558,28 @@ try {
   assert(kept.until > Date.now());
   await blocked('https://reddit.com/');
   console.log('A block for today started protection that switching off or removing it could not end');
+  // Switching on such a block asks first, in the editor's words. Declining leaves it off.
+  await browser.serviceWorkers()[0].evaluate(
+    async (dates) => {
+      const { state } = await chrome.storage.local.get('state');
+      state.schedule = [{ days: [], dates, start: '00:00', end: '24:00', on: false }];
+      await chrome.storage.local.set({ state });
+    },
+    ahead.map((d) => d.key),
+  );
+  await restarted.reload();
+  await restarted.click('#hours');
+  const asked = new Promise((resolve) =>
+    restarted.once('dialog', async (prompt) => {
+      resolve(prompt.message());
+      await prompt.dismiss();
+    }),
+  );
+  await blocks.first().getByRole('switch').click();
+  assert.equal(await asked, 'This ' + extension + ' Continue?');
+  await restarted.locator('#blocks .block.off').waitFor();
+  assert.equal(await blocks.first().getByRole('switch').isChecked(), false);
+  console.log('Saving or switching on a block says how far it extends protection and what locks in at once');
   // All-day dates back to back past tomorrow. Tomorrow's is committed, but a later
   // one carries protection on and says so instead of claiming it changes nothing.
   await browser.serviceWorkers()[0].evaluate(async () => {

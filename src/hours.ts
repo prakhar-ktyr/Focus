@@ -3,7 +3,6 @@ import { endOfLock, nextBlock, protectedUntil, type Action, type State } from '.
 import {
   ALL_DAY,
   addDays,
-  continuesUntil,
   dateKey,
   isAllDay,
   MAX_BLOCKS,
@@ -95,42 +94,53 @@ let dates = new Set<string>();
 // The first day of the month the calendar shows.
 let month = new Date();
 
-// Protection that a schedule change would start or extend now, or 0.
+// Protection that a schedule change would lock in now, or 0. Saving first commits
+// the windows the stored blocks started, then joins the new schedule's.
 function startsNow(schedule: Block[]) {
-  const s = current();
   const now = Date.now();
-  const end = endOfLock({ until: s.until, schedule }, now);
-  return end > endOfLock(s, now) ? end : 0;
+  const committed = endOfLock(current(), now);
+  const end = endOfLock({ until: committed, schedule }, now);
+  return end > committed ? end : 0;
 }
 
-// How back-to-back blocks carry protection on after `end`, as a sentence, or ''.
-// Every day all day never stops: each day that starts locks in the next. Only
-// credit `block` when the protection would end sooner without it.
-function afterwards(schedule: Block[], end: number, block?: Block) {
-  const until = continuesUntil(schedule, end);
-  if (!until) return '';
-  const others = block
-    ? continuesUntil(
-        schedule.filter((b) => b !== block),
-        end,
-      )
-    : until;
-  const ends =
-    until === Infinity
-      ? 'never ends: each new day locks in the next.'
-      : 'then continues until ' + untilLabel(until) + '.';
-  return others === until
-    ? ' Your other blocks then keep it on' +
-        (until === Infinity ? ' with no end.' : ' until ' + untilLabel(until) + '.')
-    : ' While this block stays on, protection ' + ends;
-}
-
-// What saving a schedule that starts or extends protection now does, or ''.
+// What saving a schedule that locks in protection until `end` does, or ''. Blocks that
+// run back to back can carry protection further, but only up to the end of the next
+// day locks in at once, and each later day when the day before it begins. So say how
+// long protection lasts first, then how much of it can't be undone.
 function effect(schedule: Block[], end: number, block?: Block) {
   if (!end) return '';
-  const lead = current().until > Date.now() ? 'extends protection to ' : 'starts protection now, until ';
+  const s = current();
+  const now = Date.now();
+  const on = s.until > now;
+  const before = protectedUntil({ until: endOfLock(s, now), schedule: s.schedule }, now);
+  const after = protectedUntil({ until: end, schedule }, now);
+  // Blocks already carried protection this far, and saving only locks in more of it.
+  if (on && after <= before)
+    return (
+      'locks in protection until ' +
+      untilLabel(end) +
+      '.' +
+      (after > end
+        ? ' Your blocks then keep it on ' +
+          (after === Infinity ? 'with no end.' : 'until ' + untilLabel(after) + '.')
+        : '')
+    );
+  // Only credit `block` with protection that never ends when it would end without it.
+  const others = schedule.filter((b) => b !== block);
+  const mine = !!block && protectedUntil({ until: end, schedule: others }, now) !== Infinity;
+  const lead =
+    after === Infinity
+      ? (on ? 'keeps protection on' : 'starts protection now,') +
+        ' with no end while ' +
+        (mine ? 'this block stays on.' : 'your blocks stay on.')
+      : (on ? 'extends protection to ' : 'starts protection now, until ') + untilLabel(after) + '.';
   return (
-    lead + untilLabel(end) + '. It can’t be shortened once it starts.' + afterwards(schedule, end, block)
+    lead +
+    (after > end
+      ? ' It’s locked in right away until ' +
+        untilLabel(end) +
+        ', then each later day locks in when the day before it begins.'
+      : ' No early unlock.')
   );
 }
 
