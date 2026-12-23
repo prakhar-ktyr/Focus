@@ -1,6 +1,6 @@
 # Focus for Mac
 
-A local study list and distraction blocker. Schedule protected hours or start a session of 5 minutes to 8 hours. Only websites and applications on your ban list are restricted. Nothing ends a block before its displayed end: a break pauses the timer and stopping it ends the session, but the ban list stays on.
+A local study list and distraction blocker. Schedule protected hours, turn protection on after a delay, or start a session of 5 minutes to 8 hours. Only websites and applications on your ban list are restricted. Nothing ends a block before its displayed end: a break pauses the timer and stopping it ends the session, but the ban list stays on.
 
 ![Focus dashboard showing the current task, session lengths and the task list](docs/study.png)
 
@@ -35,8 +35,11 @@ For website filtering alone, run `npm ci` and `npm run build` and load `dist/ext
 
 - **Every week** repeats a block on the days you choose, such as Monday and Wednesday. **Weekdays**, **Weekends** and **Every day** select common sets.
 - **On dates** runs a block once on dates you pick from the calendar, such as the coming Saturday and Sunday, up to a year ahead. Past dates leave the block, and a block whose last date has passed leaves the list.
+- **After a delay** turns protection on once, such as in 30 minutes for 50 minutes or for the rest of the day. It starts exactly when the delay is over, and you can change or remove it until then.
 - Choose **All day**, or a start and end time. An end time earlier than the start time falls on the next day, so a block can run overnight, such as 11 PM to 7 AM.
 - Use a block's switch to turn it off without deleting it. Select a block to edit it.
+
+While protection is off, the dashboard and the menu bar say when it next turns on. **Turn on later**, next to the status on the dashboard, sets a delay without opening **Protected hours**, for when you want to watch something first. It reads **Turn on sooner** when another block is coming up, and **Change** when the next block is the delay you set or a one-time block for today. A delay turns on your ban list only. It doesn't start the timer.
 
 The editor says when a block starts. If saving would start protection immediately, the button reads **Save and start now**, or **Save and extend** while protection is on, and the editor says how long protection will then last and how much of it locks in right away. Otherwise it says whether the block changes anything before protection ends. Switching on a block that would start immediately asks first. Blocks that run back to back, such as Saturday and Sunday all day, join into one continuous block. A running block cannot be shortened: switching off, editing or removing it changes later blocks only. To keep a schedule from committing you far ahead, blocks join only up to the end of the next day, so each later day locks in when the day before it begins. The end time Focus shows includes later blocks that continue it. Until they start, switching them off or removing them can end protection sooner, and **Protected hours** says how soon. When blocks never stop, such as every day all day, Focus says protection lasts while your blocks stay on.
 
@@ -68,6 +71,6 @@ To uninstall, disconnect the Mac outside protected hours, remove the extension i
 
 ## Tests
 
-- `npm test` builds TypeScript and checks the policy, migration, schedules across daylight saving changes, breaks, status wording, task parsing, list selection, study time and history.
-- Run `npx playwright install chromium` once, then `npm run test:browser`. It tests upgrading while an old background worker is running. A separate disposable extension copy with one pre-granted test host checks navigation, custom and excluded domains, open tabs, the lesson page, its description links and its tab, breaks, session lengths, task switching, study time, history, scheduled blocks, restarts, expiry and the session notification.
+- `npm test` builds TypeScript and checks the policy, migration, schedules and delays across daylight saving changes, breaks, status wording, task parsing, list selection, study time and history.
+- Run `npx playwright install chromium` once, then `npm run test:browser`. It tests upgrading while an old background worker is running. A separate disposable extension copy with one pre-granted test host checks navigation, custom and excluded domains, open tabs, the lesson page, its description links and its tab, breaks, session lengths, task switching, study time, history, scheduled blocks, protection set for later, restarts, expiry and the session notification.
 - `npm run test:mac` builds the app and tests a copy with its own helper identifier, so a Focus you use keeps running. It prepares the extension in a temporary profile and tests native messaging, app matching and hiding a disposable test app across Chrome exit. A menu icon may appear briefly.

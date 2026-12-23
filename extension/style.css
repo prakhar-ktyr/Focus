@@ -156,15 +156,19 @@ dialog {
   border-bottom: 1px solid var(--border);
   color: var(--muted);
 }
+.status > div,
 #status {
   display: flex;
   align-items: center;
   gap: 9px;
+}
+#status {
   font-weight: 550;
 }
 #status:before {
   content: '';
   display: block;
+  flex: none;
   width: 8px;
   height: 8px;
   border-radius: 100%;
@@ -173,6 +177,11 @@ dialog {
 .locked .status {
   color: var(--accent);
   background: var(--tint);
+}
+/* The row keeps its height when protection turns on and this goes away. */
+#later {
+  flex: none;
+  margin: -7px 0;
 }
 .content {
   padding: 46px 40px 40px;
@@ -271,18 +280,20 @@ p {
   padding: 0 40px;
   flex-wrap: wrap;
 }
-#customTime {
+.customTime {
   display: flex;
   align-items: center;
   gap: 8px;
-  order: 1;
-  flex-basis: 100%;
   font-size: 14px;
 }
-#customTime input {
+.customTime input[type='number'] {
   width: 68px;
   margin: 0;
   display: inline-block;
+}
+#customTime {
+  order: 1;
+  flex-basis: 100%;
 }
 #customTime small {
   margin-left: 6px;
@@ -550,6 +561,12 @@ input[role='switch']:checked::before {
   font-weight: 700;
   border-color: var(--accent);
 }
+.chips.lengths {
+  grid-template-columns: repeat(3, 1fr);
+}
+.lengths + .customTime {
+  margin-top: 10px;
+}
 .chips [aria-pressed='true'],
 #calendar [aria-pressed='true'] {
   background: var(--accent);
@@ -590,6 +607,9 @@ input[role='switch']:checked::before {
 }
 #blockEffect {
   margin: 20px 0 16px;
+}
+#saveBlock {
+  margin-left: auto;
 }
 #blockedNotice {
   display: flex;

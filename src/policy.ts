@@ -2,11 +2,14 @@ import { defaultBans, domains, hasBanLists, includesSite, validateBans, type Ban
 import {
   addDays,
   continuesUntil,
+  dateKey,
   fromLegacy,
   nextWindow,
+  parseDate,
   prune,
   startOfDay,
   validateSchedule,
+  windowOn,
   windows,
   WEEKDAYS,
   WEEKENDS,
@@ -45,7 +48,7 @@ export type State = {
 
 // The dashboard compares this with the running worker. Chrome can serve new
 // files to a page while the previous service worker is still running.
-export const API = 9;
+export const API = 10;
 // There is no early unlock, so cap a single session to limit a mistyped length.
 export const MIN_MINUTES = 5;
 export const MAX_MINUTES = 8 * 60;
@@ -272,6 +275,19 @@ export function protectedUntil(s: Pick<State, 'until' | 'schedule'>, now: number
 export function nextBlock(s: Pick<State, 'until' | 'schedule'>, now: number): Window | undefined {
   const end = protectedUntil(s, now);
   return end === Infinity ? undefined : nextWindow(s.schedule, Math.max(now, end - 1));
+}
+
+// Where the schedule holds the next block to start, if it runs just once and was set to
+// start today or after a delay, or -1. Changing it leaves every other day as it is.
+export function nextOnce(s: Pick<State, 'until' | 'schedule'>, now: number): number {
+  const start = nextBlock(s, now)?.start;
+  return s.schedule.findIndex(
+    (b) =>
+      b.on &&
+      b.dates.length === 1 &&
+      (b.delayed || b.dates[0] === dateKey(new Date(now))) &&
+      windowOn(b, parseDate(b.dates[0])!).start === start,
+  );
 }
 
 // Study time is the unpaused part of a session, up to its end.

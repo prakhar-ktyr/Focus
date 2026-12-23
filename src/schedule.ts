@@ -9,6 +9,9 @@ export type Block = {
   start: string;
   end: string;
   on: boolean;
+  // A one-time block set to start after a delay. Its times can have seconds, so it
+  // starts exactly when the delay is over.
+  delayed?: true;
 };
 export type Schedule = Block[];
 export type Window = { start: number; end: number };
@@ -43,8 +46,8 @@ export const addDays = (date: Date, days: number) =>
   new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
 
 function at(date: Date, time: string) {
-  const [hours, minutes] = time.split(':').map(Number);
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate(), hours, minutes).getTime();
+  const [hours, minutes, seconds = 0] = time.split(':').map(Number);
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate(), hours, minutes, seconds).getTime();
 }
 export const isAllDay = (block: Pick<Block, 'start' | 'end'>) =>
   block.start === ALL_DAY.start && block.end === ALL_DAY.end;
@@ -55,6 +58,33 @@ export const appliesOn = (block: Block, date: Date) =>
 // The window of a block that starts on `date`.
 export function windowOn(block: Block, date: Date): Window {
   return { start: at(date, block.start), end: at(overnight(block) ? addDays(date, 1) : date, block.end) };
+}
+
+// The local time of `when`, with its seconds only if it has any.
+function timeOf(when: number) {
+  const date = new Date(when);
+  const seconds = date.getSeconds();
+  return pad(date.getHours()) + ':' + pad(date.getMinutes()) + (seconds ? ':' + pad(seconds) : '');
+}
+
+// The block that starts at `from` and lasts `minutes`, or for the rest of that day.
+// Undefined in the hour that repeats when clocks go back, as a local time can't say
+// which of the two it means.
+export function delayedBlock(from: number, minutes?: number): Block | undefined {
+  const start = Math.ceil(from / 1000) * 1000;
+  const date = startOfDay(start);
+  const end = minutes === undefined ? addDays(date, 1).getTime() : start + minutes * 60000;
+  const times = { start: timeOf(start), end: timeOf(end) };
+  const block: Block = {
+    days: [],
+    dates: [dateKey(date)],
+    // The rest of a day that starts at midnight is all of it.
+    ...(times.start === times.end ? ALL_DAY : times),
+    on: true,
+    delayed: true,
+  };
+  const w = windowOn(block, date);
+  return w.start === start && w.end === end ? block : undefined;
 }
 
 // Windows of enabled blocks that start on `count` days from `first`, earliest first.
@@ -140,7 +170,7 @@ export function fromLegacy(old: Partial<LegacySchedule> | null | undefined): Sch
   );
 }
 
-const clock = /^([01]\d|2[0-3]):[0-5]\d$/;
+const clock = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
 const unreadable = 'Focus could not read this schedule. Reload the page and try again.';
 
 export function validateSchedule(input: unknown, now: number): Schedule {
@@ -149,7 +179,7 @@ export function validateSchedule(input: unknown, now: number): Schedule {
   if (list.length > MAX_BLOCKS) throw Error('Keep up to ' + MAX_BLOCKS + ' blocks.');
   const last = addDays(startOfDay(now), MAX_DAYS_AHEAD);
   return list.map((raw: Partial<Block> | null) => {
-    const { days, dates, start, end, on } = raw ?? {};
+    const { days, dates, start, end, on, delayed } = raw ?? {};
     if (!Array.isArray(days) || !Array.isArray(dates) || typeof on !== 'boolean') throw Error(unreadable);
     if (typeof start !== 'string' || typeof end !== 'string') throw Error(unreadable);
     if (!days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) throw Error(unreadable);
@@ -170,6 +200,7 @@ export function validateSchedule(input: unknown, now: number): Schedule {
       start,
       end,
       on,
+      ...(delayed && dates.length === 1 ? { delayed: true as const } : {}),
     };
   });
 }

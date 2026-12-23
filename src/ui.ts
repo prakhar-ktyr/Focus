@@ -10,6 +10,7 @@ import {
   formatSpent,
   lesson,
   nextBlock,
+  nextOnce,
   parseTasks,
   protectedUntil,
   sameState,
@@ -177,6 +178,8 @@ function render() {
   document.querySelector('main')!.hidden = false;
   document.body.classList.toggle('locked', locked);
   text('status', statusText(state, now));
+  visible('later', !locked);
+  text('later', nextOnce(state, now) >= 0 ? 'Change' : next ? 'Turn on sooner' : 'Turn on later');
   // The notice explains this protection only, not a later one.
   if (!locked) arrivedBlocked = false;
   visible('blockedNotice', arrivedBlocked);
@@ -556,6 +559,7 @@ el('watch').onclick = () => {
 el('detach').onclick = () => send({ type: 'removeVideo' });
 
 const hours = initHours(() => state, send);
+el('later').onclick = () => hours.later();
 el('hours').onclick = async () => {
   const incognito = await chrome.extension.isAllowedIncognitoAccess();
   text(

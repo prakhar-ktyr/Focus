@@ -463,6 +463,101 @@ try {
     /min$/,
   );
   console.log('Study time and history, including clearing it, passed');
+  // Protection can be set to start later, such as after half an hour of a show.
+  const status = restarted.locator('#status');
+  const turnOn = restarted.locator('#later');
+  const plan = restarted.locator('#blockEffect');
+  const pressed = restarted.locator('#delayPicker [aria-pressed="true"]');
+  const stored = () => restarted.evaluate(async () => (await chrome.storage.local.get('state')).state);
+  const saveBlock = async () => {
+    await restarted.click('#saveBlock');
+    await restarted.locator('#blockDialog').waitFor({ state: 'hidden' });
+  };
+  const startOf = ({ dates, start }) => new Date(dates[0] + 'T' + start).getTime();
+  assert.equal(await status.innerText(), 'Protection off');
+  assert.equal(await turnOn.innerText(), 'Turn on later');
+  await turnOn.click();
+  assert.equal(await restarted.locator('#blockHeading').innerText(), 'Turn on protection');
+  assert(await restarted.locator('#removeBlock').isHidden());
+  assert.deepEqual(await pressed.allInnerTexts(), ['30 min', '50 min']);
+  const starting = /^It starts .+ and stays on until .+\. You can change or remove it until it starts\.$/;
+  assert.match(await plan.innerText(), starting);
+  // A typed delay is checked before it can be saved.
+  await restarted.click('#wait [data-minutes="custom"]');
+  const typed = restarted.locator('#wait input').nth(1);
+  assert.equal(await typed.inputValue(), '30');
+  await typed.fill('0');
+  assert.equal(await plan.innerText(), 'Choose a delay from 1 minute to under 24 hours.');
+  assert(await restarted.locator('#saveBlock').isDisabled());
+  await typed.fill('45');
+  await restarted.click('#stay [data-minutes="rest"]');
+  assert.match(await plan.innerText(), starting);
+  const asked45 = Date.now();
+  await saveBlock();
+  const planned = (await stored()).schedule;
+  assert.equal(planned.length, 3);
+  assert.equal(planned[2].end, '00:00');
+  const extra = startOf(planned[2]) - asked45 - 45 * 60000;
+  assert(extra >= 0 && extra < 3000, 'The delay is ' + extra + ' ms off');
+  // The dashboard says when it starts and changes that same block. Until then nothing is blocked.
+  const label = await restarted.evaluate(
+    async (when) => (await import(chrome.runtime.getURL('format.js'))).untilLabel(when),
+    startOf(planned[2]),
+  );
+  assert.equal(await status.innerText(), 'Protection off until ' + label);
+  assert(await free.locator('#feed').isVisible());
+  assert.equal(await turnOn.innerText(), 'Change');
+  await turnOn.click();
+  assert.equal(await restarted.locator('#blockHeading').innerText(), 'Edit block');
+  // It keeps its start until another delay is chosen.
+  assert.deepEqual(await pressed.allInnerTexts(), ['Rest of the day']);
+  await restarted.click('#stay [data-minutes="90"]');
+  await saveBlock();
+  const changed = (await stored()).schedule;
+  assert.equal(changed.length, 3);
+  assert.equal(changed[2].start, planned[2].start);
+  assert.notEqual(changed[2].end, planned[2].end);
+  // On dates shows the time the delay comes to, here one changed but not saved.
+  const chosenDates = restarted.locator('#calendar [aria-pressed="true"]');
+  await turnOn.click();
+  await restarted.click('#once');
+  assert.equal(await chosenDates.count(), 1);
+  assert.equal(await restarted.inputValue('#blockStart'), planned[2].start.slice(0, 5));
+  await restarted.click('#cancelBlock');
+  await turnOn.click();
+  await restarted.click('#wait [data-minutes="120"]');
+  await restarted.click('#once');
+  assert.equal(await chosenDates.count(), 1);
+  assert.notEqual(await restarted.inputValue('#blockStart'), planned[2].start.slice(0, 5));
+  restarted.once('dialog', (prompt) => prompt.accept());
+  await restarted.click('#removeBlock');
+  await restarted.locator('#blockDialog').waitFor({ state: 'hidden' });
+  assert.equal((await stored()).schedule.length, 2);
+  assert.equal(await status.innerText(), 'Protection off');
+  assert.equal(await turnOn.innerText(), 'Turn on later');
+  // When the delay is over it turns on by itself, in a tab that was already open too.
+  const due = await restarted.evaluate(async () => {
+    const { delayedBlock } = await import(chrome.runtime.getURL('schedule.js'));
+    const { state } = await chrome.storage.local.get('state');
+    const block = delayedBlock(Date.now() + 2000, 1);
+    await chrome.runtime.sendMessage({ type: 'schedule', schedule: [...state.schedule, block] });
+    return block;
+  });
+  assert(await free.locator('#feed').isVisible());
+  await free.locator('#feed').waitFor({ state: 'hidden' });
+  const late = Date.now() - startOf(due);
+  assert(late >= 0 && late < 1000, 'Protection started ' + late + ' ms after the delay');
+  await status.filter({ hasText: /^Protected until / }).waitFor();
+  assert(await turnOn.isHidden());
+  await browser.serviceWorkers()[0].evaluate(async () => {
+    const { state } = await chrome.storage.local.get('state');
+    state.until = Date.now() - 1;
+    state.schedule.pop();
+    await chrome.storage.local.set({ state });
+  });
+  await restarted.reload();
+  await free.locator('#feed').waitFor();
+  console.log('Protection set for later could be changed or removed, then started on time by itself');
   // The two suggested weekly blocks start off.
   await restarted.click('#hours');
   const blocks = restarted.locator('#blocks .block');

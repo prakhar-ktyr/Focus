@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { initial, update } from '../dist/extension/policy.js';
 import { promiseText, statusText } from '../dist/extension/words.js';
 import { helperWindows, NO_END } from '../dist/extension/menu.js';
-import { dateLabel, startLabel, untilLabel } from '../dist/extension/format.js';
-import { ALL_DAY } from '../dist/extension/schedule.js';
+import { clockTime, dateLabel, startLabel, untilLabel } from '../dist/extension/format.js';
+import { ALL_DAY, delayedBlock } from '../dist/extension/schedule.js';
 
 // Saturday 19 December 2026, at local hours from midnight.
 const sat = (hour, minute = 0) => new Date(2026, 11, 19, hour, minute).getTime();
@@ -22,7 +22,7 @@ test('the status and Start say when protection really ends', () => {
   );
   // On Friday night, two hours run into a weekend of all-day blocks.
   const weekend = planned(block({ days: [0, 6], ...ALL_DAY }));
-  assert.equal(statusText(weekend, sat(-1)), 'Protection off');
+  assert.equal(statusText(weekend, sat(-1)), 'Protection off until midnight');
   assert.match(
     promiseText(weekend, 120, sat(-1)),
     /^Starting activates your ban list until the end of \S+\. No early unlock\.$/,
@@ -37,6 +37,17 @@ test('the status and Start say when protection really ends', () => {
   assert.match(
     promiseText(evening, 60, sat(13, 30)),
     /^Starting extends protection to .+\. No early unlock\.$/,
+  );
+  // While protection is off, the status says when it next turns on, if it does.
+  assert.equal(statusText(planned(), sat(13)), 'Protection off');
+  assert.equal(statusText(planned(block({ days: everyDay, on: false })), sat(13)), 'Protection off');
+  assert.equal(
+    statusText(planned(delayedBlock(sat(13, 30) + 20000, 50)), sat(13)),
+    'Protection off until ' + clockTime(sat(13, 30)),
+  );
+  assert.equal(
+    statusText(planned(block({ days: [1] })), sat(13)),
+    'Protection off until ' + untilLabel(sat(48 + 9), sat(13)),
   );
   // With no task, Start has nothing to start.
   const empty = { ...planned(), tasks: [] };

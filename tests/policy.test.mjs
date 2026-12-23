@@ -4,6 +4,7 @@ import {
   initial,
   update,
   nextBlock,
+  nextOnce,
   nextStart,
   protectedUntil,
   videoID,
@@ -18,7 +19,7 @@ import {
   formatSpent,
   MAX_HISTORY,
 } from '../dist/extension/policy.js';
-import { ALL_DAY, continuesUntil, upcoming } from '../dist/extension/schedule.js';
+import { ALL_DAY, continuesUntil, delayedBlock, upcoming } from '../dist/extension/schedule.js';
 
 const sat = (hour, minute = 0) => new Date(2026, 11, 19, hour, minute).getTime();
 const now = sat(13, 40);
@@ -535,6 +536,64 @@ test('overnight blocks continue past midnight', () => {
   // A session that runs into tonight's block continues with it.
   assert.equal(update(s, { type: 'start', minutes: 60 }, sat(22, 30)).until, sat(24 + 7));
 });
+test('protection set for after a delay starts to the second and lasts as long as chosen', () => {
+  // 30 minutes from 13:40:12.3, which rounds up to the next whole second.
+  const set = now + 12300;
+  const starts = sat(14, 10) + 13000;
+  const ends = starts + 50 * 60000;
+  const later = delayedBlock(set + 30 * 60000, 50);
+  assert.deepEqual(
+    later,
+    block({ dates: ['2026-12-19'], start: '14:10:13', end: '15:00:13', delayed: true }),
+  );
+  const saved = update(initial(), { type: 'schedule', schedule: [later] }, set);
+  assert.deepEqual(saved.schedule, [later]);
+  assert.equal(nextStart(saved.schedule, set), starts);
+  assert.deepEqual(upcoming(saved.schedule, set), [{ start: starts, end: ends }]);
+  // Nothing is blocked before it starts, and it can still be removed.
+  assert.equal(read(saved, starts - 1).until, 0);
+  assert.equal(read(update(saved, { type: 'schedule', schedule: [] }, starts - 1), starts).until, 0);
+  const on = read(saved, starts);
+  assert.equal(on.until, ends);
+  // Once it has started, removing it doesn't end protection. It leaves the schedule when it is over.
+  assert.equal(update(on, { type: 'schedule', schedule: [] }, starts + 1).until, ends);
+  assert.equal(read(on, ends - 1).until, ends);
+  const over = read(on, ends);
+  assert.equal(over.until, 0);
+  assert.deepEqual(over.schedule, []);
+});
+
+test('a delay can run past midnight or for the rest of the day it starts', () => {
+  const from = (when, minutes) => {
+    const { dates, start, end } = delayedBlock(when, minutes);
+    return [...dates, start, end];
+  };
+  assert.deepEqual(from(sat(20)), ['2026-12-19', '20:00', '00:00']);
+  assert.deepEqual(from(sat(23), 60), ['2026-12-19', '23:00', '00:00']);
+  assert.deepEqual(from(sat(23, 30), 50), ['2026-12-19', '23:30', '00:20']);
+  // After midnight, the day it starts is the next one. From midnight, that is all day.
+  assert.deepEqual(from(sat(24, 10)), ['2026-12-20', '00:10', '00:00']);
+  assert.deepEqual(from(sat(24)), ['2026-12-20', '00:00', '24:00']);
+  const night = planned(delayedBlock(sat(23, 30), 50));
+  assert.equal(read(night, sat(23, 45)).until, sat(24, 20));
+  assert.equal(read(planned(delayedBlock(sat(24))), sat(24)).until, sat(48));
+});
+
+test('the dashboard offers to change the next block only when it runs just once and soon', () => {
+  const evening = block({ days: [6], start: '18:00', end: '20:00' });
+  const today = block({ dates: ['2026-12-19'], start: '17:00', end: '18:00' });
+  assert.equal(nextOnce(planned(), now), -1);
+  assert.equal(nextOnce(planned(evening, today), now), 1);
+  assert.equal(nextOnce(planned(evening, delayedBlock(sat(16), 50)), now), 1);
+  // A weekly block comes first, or the one for today is off.
+  assert.equal(nextOnce(planned(evening, delayedBlock(sat(19), 50)), now), -1);
+  assert.equal(nextOnce(planned(evening, { ...today, on: false }), now), -1);
+  // A delay can start after midnight. A block for a later date is a plan to keep.
+  assert.equal(nextOnce(planned(delayedBlock(sat(24, 10), 50)), now), 0);
+  assert.equal(nextOnce(planned(block({ dates: ['2026-12-20'] })), now), -1);
+  assert.equal(nextOnce(planned({ ...today, dates: ['2026-12-19', '2026-12-20'] }), now), -1);
+});
+
 test('schedules are checked, ordered and cleaned before saving', () => {
   for (const [bad, message] of [
     [block({}), /at least one day or date/],
@@ -544,6 +603,7 @@ test('schedules are checked, ordered and cleaned before saving', () => {
     [block({ dates: ['2028-01-01'] }), /within the next year/],
     [block({ days: [1], end: '09:00' }), /different start and end/],
     [block({ days: [1], start: '9:00' }), /start and end time/],
+    [block({ days: [1], start: '09:00:60' }), /start and end time/],
     [block({ days: [1], start: '10:00', end: '24:00' }), /start and end time/],
     [block({ days: [1], on: 'yes' }), /could not read/],
   ])
@@ -562,6 +622,15 @@ test('schedules are checked, ordered and cleaned before saving', () => {
       [[], ['2026-12-25']],
     ],
   );
+  // Only a block for one date can have started as a delay.
+  for (const [fields, delayed] of [
+    [{ dates: ['2026-12-20'] }, true],
+    [{ dates: ['2026-12-20', '2026-12-21'] }, undefined],
+    [{ days: [0] }, undefined],
+  ]) {
+    const schedule = [block({ ...fields, delayed: true })];
+    assert.equal(act(initial(), { type: 'schedule', schedule }).schedule[0].delayed, delayed);
+  }
   // A block whose dates have all passed is removed on save.
   assert.deepEqual(
     act(initial(), { type: 'schedule', schedule: [block({ dates: ['2026-12-18'] })] }).schedule,

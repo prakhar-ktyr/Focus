@@ -31,8 +31,12 @@
         <button class="close" id="dismissBlocked" aria-label="Dismiss">×</button>
       </div>
       <section class="card">
-        <div class="status" role="status">
-          <span id="status"></span><span id="coverage">This Chrome profile</span>
+        <div class="status">
+          <div>
+            <span id="status" role="status"></span>
+            <button class="text" id="later" aria-describedby="status">Turn on later</button>
+          </div>
+          <span id="coverage">This Chrome profile</span>
         </div>
         <div class="content">
           <div class="copy">
@@ -57,7 +61,7 @@
             <button data-time="120" aria-pressed="false">2 hr</button>
             <button id="custom" aria-pressed="false" aria-controls="customTime">Custom</button>
           </div>
-          <div id="customTime" role="group" aria-label="Custom session length" hidden>
+          <div class="customTime" id="customTime" role="group" aria-label="Custom session length" hidden>
             <input id="customHours" aria-label="Hours" type="number" min="0" max="8" step="1" />
             <span>hr</span>
             <input id="customMinutes" aria-label="Minutes" type="number" min="0" max="59" step="5" />
@@ -129,8 +133,8 @@
         <button type="button" class="close" aria-label="Close">×</button>
       </div>
       <p>
-        Turn on your ban list automatically, even when no timer is running. Repeat a block every week or
-        choose dates. Times follow your Mac’s clock.
+        Turn on your ban list automatically, even when no timer is running. Repeat a block every week, choose
+        dates or start one after a delay. Times follow your Mac’s clock.
       </p>
       <ul id="blocks"></ul>
       <p id="noBlocks">No blocks yet.</p>
@@ -146,14 +150,15 @@
       </section>
     </dialog>
     <dialog id="blockDialog" aria-labelledby="blockHeading">
-      <form id="blockForm">
+      <form id="blockForm" novalidate>
         <div class="heading">
           <h2 id="blockHeading">New block</h2>
           <button type="button" class="close" aria-label="Close">×</button>
         </div>
-        <div class="segments" id="repeat" role="group" aria-label="Repeat">
+        <div class="segments" id="repeat" role="group" aria-label="When it runs">
           <button type="button" id="weekly" aria-pressed="true">Every week</button>
           <button type="button" id="once" aria-pressed="false">On dates</button>
+          <button type="button" id="delay" aria-pressed="false">After a delay</button>
         </div>
         <div class="field" id="dayPicker">
           <div class="fieldHead">
@@ -175,7 +180,43 @@
           <div id="calendar" role="group" aria-labelledby="monthName"></div>
           <p id="picked"></p>
         </div>
-        <div class="field">
+        <div id="delayPicker" hidden>
+          <div class="field" id="wait">
+            <div class="fieldHead"><span id="waitLabel">Starts in</span></div>
+            <div class="chips lengths" role="group" aria-labelledby="waitLabel">
+              <button type="button" data-minutes="15">15 min</button>
+              <button type="button" data-minutes="30">30 min</button>
+              <button type="button" data-minutes="45">45 min</button>
+              <button type="button" data-minutes="60">1 hr</button>
+              <button type="button" data-minutes="120">2 hr</button>
+              <button type="button" data-minutes="custom">Custom</button>
+            </div>
+            <div class="customTime" role="group" aria-labelledby="waitLabel" hidden>
+              <input aria-label="Hours" type="number" min="0" max="23" step="1" />
+              <span>hr</span>
+              <input aria-label="Minutes" type="number" min="0" max="59" step="1" />
+              <span>min</span>
+            </div>
+          </div>
+          <div class="field" id="stay">
+            <div class="fieldHead"><span id="stayLabel">Stays on for</span></div>
+            <div class="chips lengths" role="group" aria-labelledby="stayLabel">
+              <button type="button" data-minutes="25">25 min</button>
+              <button type="button" data-minutes="50">50 min</button>
+              <button type="button" data-minutes="90">90 min</button>
+              <button type="button" data-minutes="120">2 hr</button>
+              <button type="button" data-minutes="rest">Rest of the day</button>
+              <button type="button" data-minutes="custom">Custom</button>
+            </div>
+            <div class="customTime" role="group" aria-labelledby="stayLabel" hidden>
+              <input aria-label="Hours" type="number" min="0" max="23" step="1" />
+              <span>hr</span>
+              <input aria-label="Minutes" type="number" min="0" max="59" step="1" />
+              <span>min</span>
+            </div>
+          </div>
+        </div>
+        <div class="field" id="timePicker">
           <div class="fieldHead">
             <span>Time</span>
             <label class="check"><input type="checkbox" id="allDay" /> All day</label>
@@ -190,6 +231,7 @@
         <p id="blockEffect" role="status"></p>
         <div class="heading">
           <button type="button" class="plain" id="cancelBlock">Cancel</button>
+          <button type="button" class="plain" id="removeBlock" hidden>Remove block</button>
           <button class="primary" id="saveBlock">Save block</button>
         </div>
       </form>

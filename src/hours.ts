@@ -1,9 +1,10 @@
 import { capitalize, dateLabel, hourLabel, lasting, list, startLabel, untilLabel } from './format.js';
-import { endOfLock, nextBlock, protectedUntil, type Action, type State } from './policy.js';
+import { endOfLock, nextBlock, nextOnce, protectedUntil, type Action, type State } from './policy.js';
 import {
   ALL_DAY,
   addDays,
   dateKey,
+  delayedBlock,
   isAllDay,
   MAX_BLOCKS,
   MAX_DATES,
@@ -15,6 +16,7 @@ import {
   WEEKDAYS,
   WEEKENDS,
   wholeDays,
+  windowOn,
   windows,
   type Block,
   type Window,
@@ -81,6 +83,46 @@ export function blockTimes(block: Pick<Block, 'start' | 'end'>) {
     block.end === '00:00' ? 'midnight' : hourLabel(block.end) + (overnight(block) ? ' next day' : '');
   return hourLabel(block.start) + ' – ' + end;
 }
+const blockName = (block: Block) => blockDays(block) + ', ' + blockTimes(block);
+
+// A length chosen from a few or typed as hours and minutes. Each button carries its minutes.
+type Length = number | 'rest' | undefined;
+function lengthChoice(id: string) {
+  const buttons = [...get(id).querySelectorAll<HTMLButtonElement>('[data-minutes]')];
+  const typed = get(id).querySelector<HTMLElement>('.customTime')!;
+  const [hours, minutes] = typed.querySelectorAll('input');
+  let chosen: Length;
+  let custom = false;
+  const fillCustom = (length: number) => {
+    hours.value = String(Math.floor(length / 60));
+    minutes.value = String(length % 60);
+  };
+  for (const button of buttons)
+    button.onclick = () => {
+      const value = button.dataset.minutes!;
+      if (value !== 'custom') chosen = value === 'rest' ? value : Number(value);
+      else if (!custom) fillCustom(typeof chosen === 'number' ? chosen : 60);
+      custom = value === 'custom';
+      renderEditor();
+      if (custom) hours.select();
+    };
+  return {
+    value: (): Length => (custom ? Number(hours.value) * 60 + Number(minutes.value) : chosen),
+    choose(length: Length) {
+      chosen = length;
+      custom = typeof length === 'number' && !buttons.some((b) => b.dataset.minutes === String(length));
+      if (custom) fillCustom(length as number);
+    },
+    render() {
+      const pressed = custom ? 'custom' : String(chosen);
+      for (const b of buttons) b.setAttribute('aria-pressed', String(b.dataset.minutes === pressed));
+      typed.hidden = !custom;
+    },
+  };
+}
+// After a delay: when the block starts, or undefined to keep the start it has, and for how long.
+const wait = lengthChoice('wait');
+const stay = lengthChoice('stay');
 
 let current: () => State;
 let send: (action: Action) => Promise<boolean>;
@@ -88,7 +130,7 @@ let send: (action: Action) => Promise<boolean>;
 let original: Block | undefined;
 let originalIndex = -1;
 let on = true;
-let once = false;
+let mode: 'weekly' | 'once' | 'delay' = 'weekly';
 let days: number[] = [];
 let dates = new Set<string>();
 // The first day of the month the calendar shows.
@@ -152,7 +194,7 @@ async function save(schedule: Block[], confirmed = false, block?: Block) {
 
 function row(block: Block, index: number) {
   const schedule = current().schedule;
-  const name = blockDays(block) + ', ' + blockTimes(block);
+  const name = blockName(block);
   const item = document.createElement('li');
   item.className = 'block';
   item.classList.toggle('off', !block.on);
@@ -244,27 +286,69 @@ function renderList() {
   );
 }
 
-function openEditor(block?: Block, index = -1) {
+// Show a block's dates and times, which are entered without seconds.
+function fill(block: Block) {
+  dates = new Set(block.dates);
+  const allDay = isAllDay(block);
+  input('allDay').checked = allDay;
+  input('blockStart').value = allDay ? '09:00' : block.start.slice(0, 5);
+  input('blockEnd').value = allDay ? '17:00' : block.end.slice(0, 5);
+  const first = parseDate(block.dates[0] ?? '') ?? new Date();
+  month = new Date(first.getFullYear(), first.getMonth(), 1);
+}
+
+// `later` starts a new block with a delay, as the dashboard does.
+function openEditor(block?: Block, index = -1, later = false) {
   original = block;
   originalIndex = block ? index : -1;
-  const draft = block ?? { days: [], dates: [], start: '09:00', end: '17:00', on: true };
+  const draft: Block = block ?? { days: [], dates: [], start: '09:00', end: '17:00', on: true };
   on = draft.on;
-  once = draft.dates.length > 0;
+  mode = draft.delayed || (later && !block) ? 'delay' : draft.dates.length ? 'once' : 'weekly';
   days = [...draft.days];
-  dates = new Set(draft.dates);
-  const allDay = isAllDay(draft);
-  input('allDay').checked = allDay;
-  input('blockStart').value = allDay ? '09:00' : draft.start;
-  input('blockEnd').value = allDay ? '17:00' : draft.end;
-  const first = parseDate(draft.dates[0] ?? '') ?? new Date();
-  month = new Date(first.getFullYear(), first.getMonth(), 1);
-  text('blockHeading', block ? 'Edit block' : 'New block');
+  fill(draft);
+  if (draft.delayed) {
+    const { start, end } = windowOn(draft, parseDate(draft.dates[0])!);
+    // On dates then shows what the delay comes to, even one changed since.
+    dates.clear();
+    wait.choose(undefined);
+    stay.choose(draft.end === '00:00' || isAllDay(draft) ? 'rest' : (end - start) / 60000);
+  } else {
+    wait.choose(30);
+    stay.choose(50);
+  }
+  text('blockHeading', block ? 'Edit block' : later ? 'Turn on protection' : 'New block');
+  get('removeBlock').hidden = !block;
   renderEditor();
   editor.showModal();
 }
 
+// Close the editor. The row that opened it was rebuilt, so return to the one in its place.
+function closeEditor(index: number) {
+  editor.close();
+  if (!settings.open) return;
+  const rows = get('blocks').querySelectorAll<HTMLElement>('.info');
+  (rows[Math.min(index, rows.length - 1)] ?? addButton()).focus();
+}
+
+// The block After a delay describes, or the reason it cannot be saved yet.
+function delayed(): Block | string {
+  const [starts, lasts] = [wait.value(), stay.value()];
+  const valid = (length: Length) =>
+    typeof length === 'number' && Number.isInteger(length) && length > 0 && length < 24 * 60;
+  if (starts !== undefined && !valid(starts)) return 'Choose a delay from 1 minute to under 24 hours.';
+  if (lasts !== 'rest' && !valid(lasts)) return 'Choose a length from 1 minute to under 24 hours.';
+  const start =
+    starts === undefined
+      ? windowOn(original!, parseDate(original!.dates[0])!).start
+      : Date.now() + Number(starts) * 60000;
+  const block = delayedBlock(start, lasts === 'rest' ? undefined : lasts);
+  return block ? { ...block, on } : 'The clocks change around then. Choose the times with On dates.';
+}
+
 // The block the editor describes, or the reason it cannot be saved yet.
 function edited(): Block | string {
+  if (mode === 'delay') return delayed();
+  const once = mode === 'once';
   const allDay = input('allDay').checked;
   const start = allDay ? ALL_DAY.start : input('blockStart').value;
   const end = allDay ? ALL_DAY.end : input('blockEnd').value;
@@ -294,15 +378,17 @@ function sameBlock(b: Block | undefined): boolean {
   );
 }
 
+// Where the schedule now holds the block the editor opened, or -1.
+function originalAt(schedule: Block[]) {
+  if (!original) return -1;
+  return sameBlock(schedule[originalIndex]) ? originalIndex : schedule.findIndex(sameBlock);
+}
+
 // The schedule with the edited block in place of the one the editor opened. The
 // editor doesn't switch blocks on or off, so the block keeps its switch as it is now.
 function withEdited(block: Block) {
   const schedule = [...current().schedule];
-  const index = !original
-    ? -1
-    : sameBlock(schedule[originalIndex])
-      ? originalIndex
-      : schedule.findIndex(sameBlock);
+  const index = originalAt(schedule);
   if (index >= 0) {
     block.on = schedule[index].on;
     schedule[index] = block;
@@ -368,10 +454,13 @@ function renderCalendar() {
 }
 
 function renderEditor() {
-  get('weekly').setAttribute('aria-pressed', String(!once));
-  get('once').setAttribute('aria-pressed', String(once));
-  get('dayPicker').hidden = once;
-  get('datePicker').hidden = !once;
+  for (const id of ['weekly', 'once', 'delay']) get(id).setAttribute('aria-pressed', String(id === mode));
+  get('dayPicker').hidden = mode !== 'weekly';
+  get('datePicker').hidden = mode !== 'once';
+  get('delayPicker').hidden = mode !== 'delay';
+  get('timePicker').hidden = mode === 'delay';
+  wait.render();
+  stay.render();
   rebuild(
     get('dayChips'),
     week.map((d) =>
@@ -382,7 +471,7 @@ function renderEditor() {
   );
   for (const preset of document.querySelectorAll<HTMLButtonElement>('[data-days]'))
     preset.setAttribute('aria-pressed', String(sameDays(days, preset.dataset.days!.split(',').map(Number))));
-  if (once) renderCalendar();
+  if (mode === 'once') renderCalendar();
   const allDay = input('allDay').checked;
   get('timeRange').hidden = allDay;
   input('blockStart').disabled = allDay;
@@ -424,8 +513,24 @@ function renderEditor() {
         lasting(until, now) +
         '.'
       );
-    if (!running && !(next && next.start < until))
-      return 'It starts ' + startsAt(next!, now) + (isAllDay(block) ? ' and runs all day.' : '.');
+    if (!running && !(next && next.start < until)) {
+      const w = next!;
+      const starts = 'It starts ' + startsAt(w, now);
+      if (mode !== 'delay') return starts + (isAllDay(block) ? ' and runs all day.' : '.');
+      // The delay and length don't show when it ends, or that other blocks can carry it on.
+      const lasts = protectedUntil({ until: w.end, schedule }, w.start);
+      return (
+        starts +
+        ' and stays on until ' +
+        untilLabel(w.end, now) +
+        '.' +
+        (lasts > w.end
+          ? ' Your other blocks then keep protection on ' +
+            (lasts === Infinity ? 'with no end.' : 'until ' + untilLabel(lasts, now) + '.')
+          : '') +
+        ' You can change or remove it until it starts.'
+      );
+    }
     const on = 'Protection is already on ' + lasting(until, now);
     if (running && !after) return on + ', which covers it.';
     if (until === Infinity) return on + ', so this block changes nothing for now.';
@@ -452,11 +557,18 @@ export function initHours(state: () => State, sender: (action: Action) => Promis
   send = sender;
   get('addBlock').onclick = () => openEditor();
   get('weekly').onclick = () => {
-    once = false;
+    mode = 'weekly';
     renderEditor();
   };
   get('once').onclick = () => {
-    once = true;
+    // Show the date and times a delay came to, so they can be set exactly.
+    const block = mode === 'delay' && !dates.size ? delayed() : '';
+    if (typeof block !== 'string') fill(block);
+    mode = 'once';
+    renderEditor();
+  };
+  get('delay').onclick = () => {
+    mode = 'delay';
     renderEditor();
   };
   for (const preset of document.querySelectorAll<HTMLButtonElement>('[data-days]'))
@@ -474,21 +586,30 @@ export function initHours(state: () => State, sender: (action: Action) => Promis
   };
   get('blockForm').oninput = renderEditor;
   get('cancelBlock').onclick = () => editor.close();
+  get('removeBlock').onclick = async () => {
+    const { schedule } = current();
+    const index = originalAt(schedule);
+    // A one-time block that is over has already left the list.
+    if (index < 0) return editor.close();
+    if (!confirm('Remove “' + blockName(schedule[index]) + '”?')) return;
+    if (await save(schedule.filter((_, i) => i !== index))) closeEditor(index);
+  };
   get<HTMLFormElement>('blockForm').onsubmit = async (event) => {
     event.preventDefault();
     const block = edited();
     if (typeof block === 'string') return;
     const schedule = withEdited(block);
-    if (!(await save(schedule, true, block))) return;
-    editor.close();
-    // The row that opened the editor was rebuilt. Return to the saved block.
-    const index = schedule.indexOf(block);
-    (get('blocks').querySelector<HTMLElement>('[data-key="edit:' + index + '"]') ?? addButton()).focus();
+    if (await save(schedule, true, block)) closeEditor(schedule.indexOf(block));
   };
   return {
     open() {
       renderList();
       settings.showModal();
+    },
+    // Turn protection on after a delay, or change the block already set for later today.
+    later() {
+      const index = nextOnce(current(), Date.now());
+      openEditor(current().schedule[index], index, true);
     },
     // Keep both dialogs current when the state or the minute changes.
     refresh() {

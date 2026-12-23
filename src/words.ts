@@ -1,10 +1,20 @@
 // How Focus describes protection. The dashboard and the menu bar say the same.
 import { lasting, untilLabel } from './format.js';
-import { currentTask, endOfLock, formatLength, protectedUntil, validLength, type State } from './policy.js';
+import {
+  currentTask,
+  endOfLock,
+  formatLength,
+  nextBlock,
+  protectedUntil,
+  validLength,
+  type State,
+} from './policy.js';
 
 export const statusText = (state: State, now: number) => {
   const end = protectedUntil(state, now);
-  return end ? 'Protected ' + lasting(end, now) : 'Protection off';
+  if (end) return 'Protected ' + lasting(end, now);
+  const next = nextBlock(state, now);
+  return 'Protection off' + (next ? ' until ' + untilLabel(next.start, now) : '');
 };
 
 // Whole minutes compare, as the times show minutes.
