@@ -1,5 +1,5 @@
-import { appIDs } from './bans.js';
-import { currentTask, endOfLock, studyLink, youTubeBlocked, type Action, type State } from './policy.js';
+import { appIDs, youTubeApp } from './bans.js';
+import { currentTask, endOfLock, permittedYouTube, studyLink, type Action, type State } from './policy.js';
 import { continuesUntil, upcoming } from './schedule.js';
 import { promiseText, statusText } from './words.js';
 
@@ -14,7 +14,7 @@ export const NO_END = 8.64e15;
 type Options = {
   dispatch: (action: Action) => Promise<State>;
   dashboard: () => Promise<unknown>;
-  openResource: (url: string, youTubeBlocked?: boolean) => Promise<void>;
+  openResource: (url: string, state: State) => Promise<void>;
 };
 
 // The helper blocks apps in these windows while Chrome is closed. Blocks that run
@@ -33,6 +33,9 @@ export function notifyMenu(state: State) {
   const task = currentTask(state);
   const snapshot = {
     apps: appIDs(state.bans),
+    // Apps the current task opens. The helper hides them again when the timer ends, even if
+    // Chrome has quit by then. Companions built before this keep them hidden.
+    opened: permittedYouTube(state) ? { apps: [youTubeApp], until: state.session!.ends } : undefined,
     // Companions from Focus 0.4 and earlier need weekday and weekend hours instead,
     // so they report app protection as unavailable until Focus.app is updated.
     windows: helperWindows(state, now),
@@ -148,8 +151,7 @@ export async function connectMenu({ dispatch, dashboard, openResource }: Options
         const state = await dispatch(type === 'start' ? { type, minutes } : { type }).catch(() => undefined);
         // A start that failed, such as one already running, opens nothing.
         const url = state ? studyLink(state, Date.now()) : '';
-        if ((type === 'start' || type === 'resume') && state && url)
-          await openResource(url, youTubeBlocked(state));
+        if ((type === 'start' || type === 'resume') && state && url) await openResource(url, state);
         if (!state) await dispatch({ type: 'read' });
         break;
       }

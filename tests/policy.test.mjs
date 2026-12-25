@@ -8,12 +8,14 @@ import {
   nextOnce,
   nextStart,
   offersStudio,
+  opensYouTube,
   protectedUntil,
   videoID,
   lesson,
   parseTasks,
   permittedStudio,
   permittedVideo,
+  permittedYouTube,
   studyLink,
   formatLength,
   sameState,
@@ -380,6 +382,64 @@ test('a task can open YouTube Studio despite a YouTube ban, only while its timer
   s = act(s, { type: 'bans', bans: { ...s.bans, sites: ['x.com'] } });
   assert.deepEqual(opens(act(s, start)), [false, studio]);
   assert.equal(studyLink(act(act(s, start), 'pause'), now), studio);
+});
+test('a task can open all of YouTube while its timer runs, if that was turned on outside protection', () => {
+  const channel = 'https://www.youtube.com/@some-channel';
+  const edit = (fields) => ({
+    type: 'edit',
+    id: 'story',
+    title: 'Research',
+    note: '',
+    url: channel,
+    ...fields,
+  });
+  const research = (s) => s.tasks.find((t) => t.id === 'story');
+  const opens = (state) => [permittedYouTube(state), studyLink(state, now)];
+  // Such a task can link to any page of YouTube, but still not to another banned site.
+  assert.throws(
+    () => act(initial(), edit()),
+    /For any other page, turn on Open all of YouTube in Edit task\./,
+  );
+  const allowed = act(act(initial(), edit({ youTube: true })), { type: 'select', id: 'story' });
+  assert.deepEqual([research(allowed).url, research(allowed).youTube], [channel, true]);
+  assert.throws(() => act(allowed, edit({ url: 'https://x.com/' })), /x\.com is on your ban list/);
+  // During protection it opens only while the timer runs on that task.
+  assert.deepEqual(opens(allowed), [false, channel]);
+  const s = act({ ...allowed, schedule: scheduled().schedule }, 'read');
+  assert.deepEqual(opens(s), [false, '']);
+  const running = act(s, start);
+  assert.deepEqual(opens(running), [true, channel]);
+  for (const action of ['pause', 'stop', 'done', { type: 'select', id: 'two-sum' }])
+    assert.equal(permittedYouTube(act(running, action)), false);
+  assert.deepEqual(opens(act(act(running, 'pause'), 'resume')), [true, channel]);
+  assert.equal(permittedYouTube(read(running, sat(13, 50))), false);
+  // Its tutorial has no limits then, and leaves the one extra lesson for other tasks.
+  let video = act(act(running, { type: 'video', link }), {
+    type: 'video',
+    link: 'https://youtu.be/EerdGm-ehJQ',
+  });
+  assert.deepEqual([lesson(video), video.extra], ['EerdGm-ehJQ', undefined]);
+  assert.equal(lesson(act(video, 'removeVideo')), undefined);
+  // An edit that doesn't mention the choice keeps it.
+  video = research(act(running, edit({ url: link })));
+  assert.deepEqual([video.url, video.video, video.youTube], ['', 'dQw4w9WgXcQ', true]);
+  // During protection it can be turned off but not on, for this task or a new one.
+  const off = act(running, edit({ url: '', youTube: false }));
+  assert.deepEqual([permittedYouTube(off), 'youTube' in research(off)], [false, false]);
+  const later = /open all of YouTube for a task after protection ends/;
+  assert.throws(() => act(off, edit({ youTube: true })), later);
+  assert.throws(() => act(s, { ...add('More'), tasks: [{ title: 'More', youTube: true }] }), later);
+  assert.equal(research(update(off, edit({ youTube: true }), sat(17))).youTube, true);
+  assert.throws(() => act(running, edit({ youTube: false })), /turn on Open all of YouTube/);
+  // All of YouTube includes Studio, even when Studio is on the ban list too.
+  const bans = (sites) => ({ type: 'bans', bans: { ...initial().bans, sites } });
+  const studio = 'https://studio.youtube.com';
+  const strict = act(act(allowed, bans(['youtube.com', 'studio.youtube.com'])), edit({ url: studio }));
+  assert.deepEqual(opens(act(strict, start)), [true, studio]);
+  // Without a YouTube ban there is nothing to open, and the choice waits.
+  const free = act(act(allowed, bans(['x.com'])), edit({ note: 'Compare five' }));
+  assert.deepEqual([opensYouTube(free), research(free).youTube], [false, true]);
+  assert.deepEqual(opens(act(free, start)), [false, channel]);
 });
 test('an older queue keeps its first task selected and gains a session length', () => {
   const old = initial();

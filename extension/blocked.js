@@ -1,5 +1,5 @@
-// YouTube Studio has a notice of its own, which says how to open it.
-if (window === window.top)
-  location.replace(
-    chrome.runtime.getURL('index.html') + (location.search === '?studio' ? '#studio' : '#blocked'),
-  );
+// YouTube and YouTube Studio have notices of their own, as a task can open them.
+if (window === window.top) {
+  const site = ['?youtube', '?studio'].includes(location.search) ? location.search.slice(1) : 'blocked';
+  location.replace(chrome.runtime.getURL('index.html') + '#' + site);
+}

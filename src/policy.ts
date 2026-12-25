@@ -1,4 +1,12 @@
-import { defaultBans, domains, hasBanLists, includesSite, validateBans, type Bans } from './bans.js';
+import {
+  defaultBans,
+  domains,
+  hasBanLists,
+  includesSite,
+  isYouTube,
+  validateBans,
+  type Bans,
+} from './bans.js';
 import {
   addDays,
   continuesUntil,
@@ -18,9 +26,17 @@ import {
   type Window,
 } from './schedule.js';
 export { nextStart } from './schedule.js';
-// `spent` is the task's study time in milliseconds.
-export type Task = { id: string; title: string; note: string; url: string; video?: string; spent?: number };
-export type NewTask = Pick<Task, 'title' | 'note' | 'url'>;
+// `youTube` opens all of YouTube while the task's timer runs. `spent` is its study time in milliseconds.
+export type Task = {
+  id: string;
+  title: string;
+  note: string;
+  url: string;
+  video?: string;
+  youTube?: boolean;
+  spent?: number;
+};
+export type NewTask = Pick<Task, 'title' | 'note' | 'url' | 'youTube'>;
 // A task that left the list: finished, or removed after some study time.
 export type Finished = { id: string; title: string; spent: number; ended: number; done: boolean };
 type Session = { started: number; ends: number; pausedAt?: number; counted?: number };
@@ -48,7 +64,7 @@ export type State = {
 
 // The dashboard compares this with the running worker. Chrome can serve new
 // files to a page while the previous service worker is still running.
-export const API = 12;
+export const API = 13;
 // There is no early unlock, so cap a single session to limit a mistyped length.
 export const MIN_MINUTES = 5;
 export const MAX_MINUTES = 8 * 60;
@@ -129,8 +145,8 @@ export const watchURL = (id: string) => 'https://www.youtube.com/watch?v=' + id;
 const lessonHost = new URL(watchURL('')).hostname;
 // Lessons get around a YouTube ban, so they only need limits while YouTube is banned.
 export const youTubeBanned = (bans: Bans) => includesSite(lessonHost, domains(bans));
-// While protection is on with YouTube banned, YouTube is blocked apart from a lesson that may play
-// and YouTube Studio when it may open.
+// While protection is on with YouTube banned, YouTube is blocked apart from what the current task
+// may open: its lesson, YouTube Studio or all of it.
 export const youTubeBlocked = (s: Pick<State, 'bans' | 'until'>) => !!s.until && youTubeBanned(s.bans);
 
 // YouTube Studio is where people upload videos and see their stats and comments. It has no feed,
@@ -146,14 +162,16 @@ export function isStudio(link: string): boolean {
   }
 }
 
-// Whether a task's link opens a site on the ban list.
-export function bannedLink(link: string, bans: Bans): boolean {
+// The site a link opens, or '' when it isn't a web address.
+function siteOf(link: string): string {
   try {
-    return includesSite(hostOf(new URL(link)), domains(bans));
+    return hostOf(new URL(link));
   } catch {
-    return false;
+    return '';
   }
 }
+// Whether a task's link opens a site on the ban list.
+export const bannedLink = (link: string, bans: Bans) => includesSite(siteOf(link), domains(bans));
 
 // chrome.storage returns objects with sorted keys, so compare without key order.
 const sortedKeys = (_: string, value: unknown) =>
@@ -243,7 +261,8 @@ export function lesson(state: State): string | undefined {
 export function studyLink(state: State, now: number): string {
   const video = lesson(state);
   const url = currentTask(state)?.url ?? '';
-  const blocked = state.until > now && bannedLink(url, state.bans) && !permittedStudio(state);
+  const permitted = permittedStudio(state) || (permittedYouTube(state) && isYouTube(siteOf(url)));
+  const blocked = state.until > now && bannedLink(url, state.bans) && !permitted;
   return (url && !blocked ? url : '') || (video ? watchURL(video) : '');
 }
 
@@ -264,7 +283,7 @@ export function formatSpent(ms: number): string {
   return minutes ? formatLength(minutes) : ms > 0 ? '< 1 min' : '0 min';
 }
 
-// A lesson and YouTube Studio open only while the timer runs on the task they belong to.
+// A lesson, YouTube Studio and all of YouTube open only while the timer runs on their task.
 const running = (state: State) => !!state.until && !!state.session && !state.session.pausedAt;
 
 export function permittedVideo(state: State): string | undefined {
@@ -274,6 +293,11 @@ export function permittedVideo(state: State): string | undefined {
 export function permittedStudio(state: State): boolean {
   return running(state) && offersStudio(state.bans) && isStudio(currentTask(state)?.url ?? '');
 }
+
+// Whether the current task opens all of YouTube. Without a YouTube ban there is nothing to open.
+export const opensYouTube = (state: Pick<State, 'bans' | 'tasks' | 'current'>) =>
+  youTubeBanned(state.bans) && !!currentTask(state)?.youTube;
+export const permittedYouTube = (state: State) => running(state) && opensYouTube(state);
 
 // Resolve overlaps up front so that restarting the browser cannot replenish
 // the tutorial allowance partway through a continuous protected window.
@@ -381,12 +405,19 @@ function migrate(stored: StoredState): State {
 }
 
 // A link to a banned site is refused, except YouTube Studio and a single YouTube video,
-// which becomes the task's lesson. `saved` is the lesson the task already has.
-function checkTask(input: NewTask, s: State, saved?: string): Omit<Task, 'id'> {
+// which becomes the task's lesson. A task that opens all of YouTube can link to any page
+// of it. `saved` is the task as it was.
+function checkTask(input: NewTask, s: State, saved?: Task): Omit<Task, 'id' | 'spent'> {
   const [title, note, url] = [input.title, input.note, input.url].map((v) => String(v ?? '').trim());
   if (!title) throw Error('Enter a task title.');
   if (title.length > 100) throw Error('Shorten the title to 100 characters or fewer.');
   if (note.length > 280) throw Error('Shorten the next step to 280 characters or fewer.');
+  // Left out where a page doesn't offer it, which keeps what the task has.
+  const youTube = input.youTube === undefined ? !!saved?.youTube : input.youTube === true;
+  // Like the ban list, this can't be loosened during protection.
+  if (youTube && !saved?.youTube && s.until && youTubeBanned(s.bans))
+    throw Error('You can open all of YouTube for a task after protection ends.');
+  const opens = youTube ? { youTube } : {};
   if (url) {
     let parsed: URL;
     try {
@@ -402,19 +433,20 @@ function checkTask(input: NewTask, s: State, saved?: string): Omit<Task, 'id'> {
     const video = youTubeID(parsed);
     if (video && youTubeBanned(s.bans)) {
       // A new lesson during protection would get around the one extra lesson.
-      if (s.until && video !== saved) throw Error('You can save new YouTube lessons after protection ends.');
-      return { title, note, url: '', video };
+      if (s.until && video !== saved?.video && !youTube)
+        throw Error('You can save new YouTube lessons after protection ends.');
+      return { title, note, url: '', video, ...opens };
     }
-    if (includesSite(hostOf(parsed), banned) && !(isStudio(url) && offersStudio(s.bans))) {
-      const host = hostOf(parsed).replace(/^www\./, '');
+    const host = hostOf(parsed).replace(/^www\./, '');
+    const permitted = (isStudio(url) && offersStudio(s.bans)) || (youTube && isYouTube(host));
+    if (includesSite(host, banned) && !permitted)
       throw Error(
-        host !== studioHost && includesSite(host, ['youtube.com', 'youtu.be'])
-          ? 'Link to one YouTube video with a youtube.com/watch or youtu.be link, or to studio.youtube.com.'
+        host !== studioHost && isYouTube(host)
+          ? 'Link to one YouTube video with a youtube.com/watch or youtu.be link, or to studio.youtube.com. For any other page, turn on Open all of YouTube in Edit task.'
           : host + ' is on your ban list. Link a study resource instead.',
       );
-    }
   }
-  return { title, note, url };
+  return { title, note, url, ...opens };
 }
 
 // Removing the current task selects its neighbour, so a running session carries on.
@@ -533,13 +565,15 @@ export function update(current: StoredState, action: Action, now: number): State
     case 'edit': {
       const target = s.tasks.find((t) => t.id === action.id);
       if (!target) throw Error('That task is no longer in your list.');
-      Object.assign(target, checkTask(action, s, target.video));
+      const checked = checkTask(action, s, target);
+      Object.assign(target, checked);
+      if (!checked.youTube) delete target.youTube;
       break;
     }
     case 'video': {
       const video = videoID(action.link);
       if (!task) throw Error('Select a task first.');
-      if (!s.until || !youTubeBanned(s.bans)) task.video = video;
+      if (!s.until || !youTubeBanned(s.bans) || task.youTube) task.video = video;
       else {
         if (!s.session || s.session.pausedAt) throw Error('Start studying to add a lesson.');
         if (s.extra)
@@ -550,7 +584,8 @@ export function update(current: StoredState, action: Action, now: number): State
       break;
     }
     case 'removeVideo':
-      if (s.until && youTubeBanned(s.bans)) throw Error('Saved lessons stay fixed until protection ends.');
+      if (s.until && youTubeBanned(s.bans) && !task?.youTube)
+        throw Error('Saved lessons stay fixed until protection ends.');
       if (task) delete task.video;
       break;
     default:

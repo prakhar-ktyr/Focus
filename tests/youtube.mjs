@@ -4,9 +4,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
-// YouTube Studio opens only for a task that links to it, while its timer runs. These pages stand
-// in for Studio and YouTube, as nobody is signed in here.
-const profile = await mkdtemp(join(tmpdir(), 'focus-studio-'));
+// With YouTube banned, a task can open YouTube Studio or all of YouTube while its timer runs. These
+// pages stand in for both, as nobody is signed in here.
+const profile = await mkdtemp(join(tmpdir(), 'focus-youtube-'));
 const path = resolve('dist/extension');
 const base = 'chrome-extension://ofcanglkccdnofcfpjdflfjoheikglec/index.html';
 const studioURL = 'https://studio.youtube.com/';
@@ -22,7 +22,7 @@ const pages = {
     <iframe id="preview" src="https://www.youtube.com/embed/dQw4w9WgXcQ"></iframe>`,
   player: '<video controls></video><div class="ytp-pause-overlay">More videos</div>',
   article: '<p id="page">Article</p><iframe id="preview" src="https://www.youtube.com/embed/x"></iframe>',
-  other: '<p id="page">Page</p>',
+  other: '<p id="page">Page</p><video></video>',
 };
 const errors = [];
 let browser;
@@ -79,7 +79,7 @@ try {
     await page.locator('#page').waitFor();
     await page.close();
   };
-  const blocked = async (url, notice = /That site is on your ban list/, hash = '#blocked') => {
+  const blocked = async (url, notice = /That site is on your ban list/, hash = '#youtube') => {
     const page = await tab(url);
     await page.waitForURL(base + hash);
     assert.match(await page.locator('#blockedText').innerText(), notice);
@@ -113,7 +113,7 @@ try {
   await studio.frameLocator('#own').locator('#page').waitFor();
   const preview = studio.frameLocator('#preview');
   await preview.locator('video').waitFor();
-  assert(await preview.locator('.ytp-pause-overlay').isHidden(), 'a player in Studio suggests videos');
+  await preview.locator('.ytp-pause-overlay').waitFor({ state: 'hidden' });
   await opens(signIn);
   // The rest of YouTube stays blocked, also where Studio links to it.
   for (const url of [
@@ -125,7 +125,7 @@ try {
   const left = browser.waitForEvent('page');
   await studio.click('#view');
   const view = await left;
-  await view.waitForURL(base + '#blocked');
+  await view.waitForURL(base + '#youtube');
   await view.close();
   const article = await tab('https://example.org/article');
   await article.locator('#page').waitFor();
@@ -135,13 +135,20 @@ try {
 
   // Focus covers Studio rather than closing it, so an upload carries on.
   const covered = () => studio.locator('#dashboard').waitFor({ state: 'hidden' });
-  const returns = async (url, action) => {
+  // A cover keeps its text in a closed shadow root, which only the debugger can read.
+  const said = async (page) => {
+    const debug = await browser.newCDPSession(page);
+    const { nodes } = await debug.send('Accessibility.getFullAXTree');
+    await debug.detach();
+    return nodes.map((node) => node.name?.value ?? '').join(' ');
+  };
+  const returns = async (url, action, tab = studio, part = '#dashboard') => {
     let another = 0;
     const count = () => another++;
     browser.on('page', count);
     await action();
-    await studio.waitForURL(url);
-    await studio.locator('#dashboard').waitFor();
+    await tab.waitForURL(url);
+    await tab.locator(part).waitFor();
     await page.waitForTimeout(300);
     browser.off('page', count);
     assert.equal(another, 0, 'Focus opened another tab');
@@ -149,12 +156,8 @@ try {
   await studio.evaluate(() => (window.upload = 'running'));
   await page.click('#break');
   await covered();
-  // The cover says so in a closed shadow root, which only the debugger can read.
-  const debug = await browser.newCDPSession(studio);
-  const { nodes } = await debug.send('Accessibility.getFullAXTree');
-  const said = nodes.map((node) => node.name?.value ?? '').join(' ');
   assert.match(
-    said,
+    await said(studio),
     /YouTube Studio opens while the timer runs on a task .* Uploads in progress keep going\./,
   );
   await noStudio(/^YouTube Studio opens while this task’s timer runs\.$/);
@@ -186,9 +189,9 @@ try {
   console.log('A break, another task and the end of the timer covered Studio and kept its page');
 
   // One click links a task to Studio. An address typed without https:// is a link too.
-  const saved = async (title) =>
-    (await page.evaluate(() => chrome.storage.local.get('state'))).state.tasks.find((t) => t.title === title)
-      .url;
+  const stored = async (title) =>
+    (await page.evaluate(() => chrome.storage.local.get('state'))).state.tasks.find((t) => t.title === title);
+  const saved = async (title) => (await stored(title)).url;
   await choose('Rehearse a project story');
   await covered();
   await page.click('#edit');
@@ -205,6 +208,96 @@ try {
   assert.equal(await saved('Rehearse a project story'), 'https://example.org/story');
   await covered();
   console.log('A task gained and lost its Studio link while its timer ran');
+
+  // Opening all of YouTube is up to the task too, but like the ban list only outside protection.
+  const story = 'Rehearse a project story';
+  const channel = 'https://www.youtube.com/@some-channel';
+  const all = page.locator('#youTube');
+  const save = async () => {
+    await page.click('#update .primary');
+    await page.locator('#notes').waitFor({ state: 'hidden' });
+  };
+  await page.click('#edit');
+  assert(await all.isDisabled());
+  assert.match(await page.locator('#youTubeHelp').innerText(), /^You can turn this on after /);
+  await page.keyboard.press('Escape');
+  await change({ until: 0, session: undefined });
+  await page.click('#edit');
+  await all.check();
+  await page.fill('#taskLink', channel);
+  await save();
+  await task(story).getByText('Opens YouTube').waitFor();
+  await change({ until: Date.now() + 3 * 3600000 });
+  const waits = /^YouTube opens while this task’s timer runs\.$/;
+  await noStudio(waits);
+  assert.match(await page.locator('#promise').innerText(), /Starting opens YouTube while the timer runs\.$/);
+  // Start works from the notice too, which then goes.
+  const notice = await tab('https://www.youtube.com/');
+  await notice.waitForURL(base + '#youtube');
+  assert.match(await notice.locator('#blockedText').innerText(), waits);
+  const channelOpened = browser.waitForEvent('page');
+  await notice.click('#start');
+  const site = await channelOpened;
+  await notice.locator('#blockedNotice').waitFor({ state: 'hidden' });
+  await notice.close();
+  await site.waitForURL(channel, { waitUntil: 'commit' }).catch(() => {});
+  await site.goto(channel);
+  // Nothing on YouTube is blocked or hidden, in its own tabs or in players on other sites.
+  for (const url of [
+    channel,
+    'https://www.youtube.com/',
+    'https://www.youtube.com/shorts/dQw4w9WgXcQ',
+    'https://youtu.be/dQw4w9WgXcQ',
+    'https://music.youtube.com/',
+  ])
+    await opens(url);
+  await studio.locator('#dashboard').waitFor();
+  const post = await tab('https://example.org/article');
+  const embedded = post.frameLocator('#preview').locator('.ytp-pause-overlay');
+  await embedded.waitFor();
+  await blocked('https://x.com/', undefined, '#blocked');
+  console.log('A task opened all of YouTube, chosen outside protection, and nothing else on the ban list');
+
+  // A break covers every YouTube page. Starting again shows them as they were, without another tab.
+  const watching = 'https://www.youtube.com/watch?v=EerdGm-ehJQ';
+  const shown = site.locator('#page');
+  const closes = () => shown.waitFor({ state: 'hidden' });
+  await site.goto(watching);
+  await page.bringToFront();
+  await page.click('#break');
+  await closes();
+  await covered();
+  await embedded.waitFor({ state: 'hidden' });
+  assert.match(await said(site), /YouTube opens while this task’s timer runs\. Return to Focus/);
+  assert.match(await said(studio), /this task’s timer runs\. Uploads in progress keep going\./);
+  await returns(watching, () => page.click('#start'), site, '#page');
+  await choose('Two Sum');
+  await closes();
+  await choose(story);
+  await shown.waitFor();
+  // The page covers itself when the timer ends, without waiting for Chrome to wake Focus.
+  await change({ session: { ends: Date.now() + 2000 } });
+  await shown.waitFor();
+  await closes();
+  await page.locator('#start').filter({ hasText: 'Start 10 min →' }).waitFor();
+  // A tutorial for this task has no limits. Turning the choice off closes YouTube until protection ends.
+  await returns(watching, () => page.click('#start'), site, '#page');
+  await page.click('#video');
+  await page.fill('#link', 'https://youtu.be/dQw4w9WgXcQ');
+  assert.equal(await page.locator('#saveLink').innerText(), 'Save lesson');
+  await page.click('#saveLink');
+  await page.locator('#videos').waitFor({ state: 'hidden' });
+  assert.equal((await stored(story)).video, 'dQw4w9WgXcQ');
+  await page.click('#edit');
+  await all.uncheck();
+  assert.match(await page.locator('#youTubeHelp').innerText(), /^You can turn this on again after /);
+  await page.fill('#taskLink', '');
+  await save();
+  await closes();
+  assert.equal((await stored(story)).youTube, undefined);
+  await page.click('#edit');
+  assert(await all.isDisabled());
+  console.log('A break, another task, the end of the timer and turning the choice off covered YouTube again');
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();

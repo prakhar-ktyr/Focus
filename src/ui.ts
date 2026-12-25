@@ -13,8 +13,10 @@ import {
   nextBlock,
   nextOnce,
   offersStudio,
+  opensYouTube,
   parseTasks,
   permittedStudio,
+  permittedYouTube,
   protectedUntil,
   sameState,
   studioURL,
@@ -38,8 +40,8 @@ const visible = (id: string, show: boolean) => (el(id).hidden = !show);
 const text = (id: string, value: string) => (el(id).textContent = value);
 // The dialog on top, when one dialog opens another.
 const topDialog = () => [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')].at(-1);
-// A blocked website sends its tab here. YouTube Studio says so, as a task can open it.
-let arrived = ['#blocked', '#studio'].includes(location.hash) ? location.hash : '';
+// A blocked website sends its tab here. YouTube and YouTube Studio say so, as a task can open them.
+let arrived = ['#blocked', '#youtube', '#studio'].includes(location.hash) ? location.hash : '';
 const presets = document.querySelectorAll<HTMLButtonElement>('[data-time]');
 const newTasks = el<HTMLTextAreaElement>('newTasks');
 let state: State;
@@ -191,18 +193,14 @@ function render() {
   text('status', statusText(state, now));
   visible('later', !locked);
   text('later', nextOnce(state, now) >= 0 ? 'Change' : next ? 'Turn on sooner' : 'Turn on later');
-  // The notice explains this protection only, not a later one, and goes once Studio can open.
-  if (!locked || (arrived === '#studio' && permittedStudio(state))) arrived = '';
-  visible('blockedNotice', !!arrived);
-  text(
-    'blockedText',
+  // The notice explains this protection only, not a later one, and goes once a task opens the site.
+  const opened =
     arrived === '#studio'
-      ? studioHelp()
-      : 'That site is on your ban list. ' +
-          (end === Infinity
-            ? 'Your blocks keep it blocked with no end set.'
-            : 'It stays blocked until ' + time(end) + '.'),
-  );
+      ? permittedStudio(state) || permittedYouTube(state)
+      : arrived === '#youtube' && permittedYouTube(state);
+  if (!locked || opened) arrived = '';
+  visible('blockedNotice', !!arrived);
+  text('blockedText', blockedText(end));
   text(
     'label',
     paused
@@ -220,9 +218,11 @@ function render() {
     'note',
     task
       ? task.note ||
-          (offersStudio(state.bans) && isStudio(task.url)
-            ? 'YouTube Studio opens while the timer runs.'
-            : 'Pick one small step to get started.')
+          (opensYouTube(state)
+            ? 'YouTube opens while the timer runs.'
+            : offersStudio(state.bans) && isStudio(task.url)
+              ? 'YouTube Studio opens while the timer runs.'
+              : 'Pick one small step to get started.')
       : session
         ? 'Add a task below to keep going.' + (paused ? '' : ' Your timer keeps running.')
         : used
@@ -287,11 +287,23 @@ function render() {
     b.setAttribute('aria-pressed', String(!custom && minutes === Number(b.dataset.time)));
   el('custom').setAttribute('aria-pressed', String(custom));
   renderTasks();
+  if (dialog('notes').open) youTubeHelp();
   if (dialog('videos').open) renderLesson();
   if (dialog('history').open) renderHistory();
   tick();
 }
 
+// Why the site that sent its tab here is blocked, or how the current task opens it.
+function blockedText(end: number) {
+  if (arrived !== '#blocked' && opensYouTube(state)) return 'YouTube opens while this task’s timer runs.';
+  if (arrived === '#studio') return studioHelp();
+  return (
+    'That site is on your ban list. ' +
+    (end === Infinity
+      ? 'Your blocks keep it blocked with no end set.'
+      : 'It stays blocked until ' + time(end) + '.')
+  );
+}
 // How to open YouTube Studio when it was blocked.
 function studioHelp() {
   const linked = isStudio(currentTask(state)?.url ?? '');
@@ -355,7 +367,7 @@ for (const d of document.querySelectorAll('dialog'))
 
 function openCurrent() {
   const url = studyLink(state, Date.now());
-  if (url) void openResource(url, youTubeBlocked(state));
+  if (url) void openResource(url, state);
 }
 el('start').onclick = async (event) => {
   // The second click of a double click would otherwise finish the next task too.
@@ -382,9 +394,29 @@ el('edit').onclick = () => {
   input('taskTitle').value = task.title;
   input('next').value = task.note;
   input('taskLink').value = task.url;
+  input('youTube').checked = !!task.youTube;
   linkHelp();
+  youTubeHelp();
   dialog('notes').showModal();
 };
+// What opening all of YouTube means, or when that can be turned on. Like the ban list, it can't
+// be loosened during protection.
+function youTubeHelp() {
+  const saved = !!state.tasks.find((task) => task.id === editing)?.youTube;
+  const end = protectedUntil(state, Date.now());
+  const box = input('youTube');
+  visible('youTubeOption', youTubeBanned(state.bans));
+  box.disabled = !!end && !saved;
+  text(
+    'youTubeHelp',
+    !end || box.checked
+      ? 'Nothing on YouTube is blocked then, including Shorts and recommendations.'
+      : 'You can turn this on ' +
+          (saved ? 'again ' : '') +
+          (end === Infinity ? 'once protection ends.' : 'after ' + time(end) + '.'),
+  );
+}
+input('youTube').onchange = youTubeHelp;
 // One click links a task to YouTube Studio, which a YouTube ban otherwise blocks.
 function linkHelp() {
   visible('studioLink', offersStudio(state.bans) && !isStudio(input('taskLink').value));
@@ -408,6 +440,7 @@ el('update').onsubmit = async (event) => {
     title: input('taskTitle').value,
     note: input('next').value,
     url: input('taskLink').value,
+    youTube: youTubeBanned(state.bans) ? input('youTube').checked : undefined,
   };
   if (await send({ type: 'edit', ...changes })) dialog('notes').close();
 };
@@ -430,7 +463,8 @@ function renderTasks() {
     const spent = timeSpent(state, task, now);
     return spent ? formatSpent(spent) : '';
   });
-  const key = JSON.stringify([tasks, state.current, times]);
+  const banned = youTubeBanned(state.bans);
+  const key = JSON.stringify([tasks, state.current, times, banned]);
   if (key === listKey) return;
   listKey = key;
   const list = el('list');
@@ -455,9 +489,10 @@ function renderTasks() {
         time.textContent = times[i];
         pick.append(time);
       }
-      if (task.note) {
+      const detail = [banned && task.youTube ? 'Opens YouTube' : '', task.note].filter(Boolean).join(' · ');
+      if (detail) {
         const note = document.createElement('small');
-        note.textContent = task.note;
+        note.textContent = detail;
         pick.append(note);
       }
       pick.onclick = () => {
@@ -553,19 +588,23 @@ el<HTMLFormElement>('add').onsubmit = async (event) => {
   }
 };
 
+// Without a YouTube ban, or for a task that opens all of YouTube, a lesson is just a saved video.
+const lessonLimited = () => youTubeBlocked(state) && !opensYouTube(state);
 function renderLesson() {
   const video = lesson(state);
   const active = !!state.session && !state.session.pausedAt;
-  // Without a YouTube ban, a lesson is a saved video with no limits.
-  const limited = youTubeBlocked(state);
+  const limited = lessonLimited();
   const canAdd = !limited || (active && !state.extra && !video);
   const end = protectedUntil(state, Date.now());
   text('videoHeading', video ? 'Study tutorial' : 'Add tutorial');
   text(
     'videoInfo',
-    !youTubeBanned(state.bans)
+    !youTubeBanned(state.bans) || opensYouTube(state)
       ? video
-        ? 'This video opens when you start the task. YouTube isn’t on your ban list, so other videos play too.'
+        ? 'This video opens when you start the task. ' +
+          (opensYouTube(state)
+            ? 'The task opens all of YouTube, so other videos play too.'
+            : 'YouTube isn’t on your ban list, so other videos play too.')
         : 'Save a YouTube video for this task. It opens when you start.'
       : !state.until
         ? video
@@ -582,7 +621,7 @@ function renderLesson() {
               : 'Choose one extra lesson. You can’t change it ' +
                 (end === Infinity ? 'while your blocks stay on.' : 'until ' + time(end) + '.'),
   );
-  visible('watch', !!video && (active || !limited));
+  visible('watch', !!video && (active || !youTubeBlocked(state)));
   visible('detach', !!video && !limited);
   visible('linkEntry', canAdd);
   input('link').disabled = !canAdd;
@@ -591,21 +630,21 @@ function renderLesson() {
 el('video').onclick = () => {
   const video = lesson(state);
   // Show the saved video, so replacing it starts from what is there.
-  input('link').value = video && !youTubeBlocked(state) ? watchURL(video) : '';
+  input('link').value = video && !lessonLimited() ? watchURL(video) : '';
   renderLesson();
   dialog('videos').showModal();
 };
 el('attach').onsubmit = async (event) => {
   event.preventDefault();
-  const limited = youTubeBlocked(state);
+  const limited = lessonLimited();
   if (await send({ type: 'video', link: input('link').value })) {
     dialog('videos').close();
-    if (limited) void openResource(watchURL(lesson(state)!), limited);
+    if (limited) void openResource(watchURL(lesson(state)!), state);
   }
 };
 el('watch').onclick = () => {
   dialog('videos').close();
-  void openResource(watchURL(lesson(state)!), youTubeBlocked(state));
+  void openResource(watchURL(lesson(state)!), state);
 };
 el('detach').onclick = () => send({ type: 'removeVideo' });
 

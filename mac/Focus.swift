@@ -28,6 +28,8 @@ struct Snapshot: Codable {
     let minutes: Double?
     let plannedEnd: Double?
     let apps: [String]?
+    // Apps the running task opens until its timer ends.
+    let opened: AppPolicy.Opening?
     // Weekday and weekend hours from Focus 0.4 and earlier, or the coming windows from 0.5.
     let schedule: AppPolicy.Schedule?
     let windows: [AppPolicy.Window]?
@@ -81,7 +83,7 @@ final class Bridge: ObservableObject {
             return
         }
         let policy = AppPolicy(apps: apps, until: next.until, schedule: next.schedule, windows: next.windows,
-                               owner: getpid(), profile: next.profile)
+                               owner: getpid(), profile: next.profile, opened: next.opened)
         launcher.update(policy) { self.report($0) }
     }
 

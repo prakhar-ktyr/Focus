@@ -88,9 +88,9 @@ async function tab(url) {
   await page.goto(url);
   return page;
 }
-async function blocked(url) {
+async function blocked(url, hash = /youtube/.test(url) ? '#youtube' : '#blocked') {
   const page = await tab(url);
-  await page.waitForURL(base + '#blocked');
+  await page.waitForURL(base + hash);
   await page.locator('body.locked').waitFor();
   assert.match(
     await page.locator('#blockedNotice').innerText(),
@@ -234,6 +234,7 @@ try {
   await leave.close();
   await blocked(
     'https://www.youtube.com/redirect?event=video_description&redir_token=t&q=https%3A%2F%2Fx.com%2F',
+    '#blocked',
   );
   console.log('A lesson shows its title and description, and their links open');
   await tutorial.evaluate(() => history.pushState({}, '', '/shorts/dQw4w9WgXcQ'));
@@ -425,7 +426,7 @@ try {
   // A reload while the lesson is blocked leaves Focus's notice in its tab. Start there brings it back.
   await runOut();
   await lessonPage.reload().catch(() => {});
-  await lessonPage.waitForURL(base + '#blocked');
+  await lessonPage.waitForURL(base + '#youtube');
   await sameTab(() => lessonPage.click('#start'));
   // Once Focus forgets its tab, as when it reloads, it finds the lesson's tab by its address.
   await worker.evaluate(() => chrome.storage.session.remove('tutorialTab'));

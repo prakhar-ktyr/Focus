@@ -91,18 +91,26 @@ try {
   const chosen = await page.evaluate(() =>
     chrome.runtime.sendMessage({
       type: 'bans',
-      bans: { sites: [], apps: [{ name: 'Fixture', id: 'com.example.FocusFixture' }] },
+      bans: { sites: ['youtube.com'], apps: [{ name: 'Fixture', id: 'com.example.FocusFixture' }] },
     }),
   );
   assert.equal(chosen.state.bans.apps[0].name, 'Fixture');
+  // The first task opens all of YouTube, which includes YouTube as a web app.
+  await page.evaluate(({ id, title, note, url }) => {
+    return chrome.runtime.sendMessage({ type: 'edit', id, title, note, url, youTube: true });
+  }, chosen.state.tasks[0]);
   await page.click('#hours');
   await page.click('#menu');
   await page.getByRole('button', { name: 'Disconnect Mac' }).waitFor();
   await page.keyboard.press('Escape');
   const rulesFile = 'Library/Application Support/com.prakharktyr.focus/app-bans.json';
   await expectFile(rulesFile, 'com.example.FocusFixture');
-  await page.evaluate(() => chrome.runtime.sendMessage({ type: 'start', minutes: 10 }));
+  const started = await page.evaluate(() => chrome.runtime.sendMessage({ type: 'start', minutes: 10 }));
   await expectFile('visibility', 'hidden');
+  assert.deepEqual(JSON.parse(await readFile(join(profile, rulesFile), 'utf8')).opened, {
+    apps: ['web:YouTube'],
+    until: started.state.session.ends,
+  });
   await page.evaluate(() => chrome.runtime.sendMessage({ type: 'hideMenu' }));
   await wait(150);
   assert.equal(await page.evaluate(async () => (await chrome.storage.session.get('menu')).menu), 'connected');
@@ -114,6 +122,15 @@ try {
   await expectFile('visibility', 'hidden');
   console.log('App protection continued with Chrome closed.');
   const rules = JSON.parse(await readFile(join(profile, rulesFile), 'utf8'));
+  // An app that a task opens stays open until its timer ends, also with Chrome closed.
+  rules.opened = { apps: ['com.example.FocusFixture'], until: Date.now() + 4000 };
+  await writeFile(join(profile, rulesFile), JSON.stringify(rules));
+  await wait(1300);
+  await writeFile(join(profile, 'show'), '');
+  await expectFile('visibility', 'visible');
+  await expectFile('visibility', 'hidden');
+  assert(Date.now() >= rules.opened.until, 'the app was hidden before the timer ended');
+  console.log('An app that a task opened was hidden again when its timer ended.');
   // A scheduled block keeps apps hidden after the timer's lock has ended.
   rules.until = 0;
   rules.windows = [{ start: Date.now() - 1000, end: Date.now() + 60000 }];

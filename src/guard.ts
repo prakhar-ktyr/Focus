@@ -5,13 +5,15 @@
   page.focusGuardLoaded = true;
   // `lasts` is when protection really ends, or -1 while blocks keep it on with no end.
   // Older workers sent only `until`. `studio` says whether YouTube Studio may open now, and is
-  // missing when no task can open it.
+  // missing when no task can open it. `opens` are the sites that the current task opens while its
+  // timer runs, and `ends` is when a running timer ends.
   type Guard = {
     sites: string[];
     until: number;
     lasts?: number;
     lesson: string;
     studio?: boolean;
+    opens?: string[];
     ends?: number;
   };
   let state: Guard | undefined;
@@ -90,10 +92,10 @@
     const allowed =
       !!state?.lesson && (location.href === state.lesson || leaving) && running && window === top;
     const hostname = location.hostname.toLowerCase().replace(/[.]$/, '');
+    const isOn = (sites?: string[]) => !!sites?.some((d) => hostname === d || hostname.endsWith('.' + d));
     // Google signs in to all its sites through accounts.youtube.com, which has no videos.
-    const listed =
-      hostname !== 'accounts.youtube.com' &&
-      state?.sites.some((d) => hostname === d || hostname.endsWith('.' + d));
+    const listed = hostname !== 'accounts.youtube.com' && isOn(state?.sites);
+    const opens = isOn(state?.opens);
     // The site in the address bar, which for a frame is the page that holds it.
     const site = window === top ? location.origin : [...location.ancestorOrigins].at(-1);
     const inStudio = site === 'https://studio.youtube.com';
@@ -105,7 +107,8 @@
     // Studio shows as it is, but a player inside it drops the other videos it suggests, as a
     // lesson does.
     const shown = window === top || hostname === 'studio.youtube.com' ? 'free' : 'player';
-    const next = !state || !listed || over ? 'free' : studio ? shown : allowed ? 'lesson' : 'blocked';
+    const free = !state || !listed || over || (opens && running);
+    const next = free ? 'free' : studio ? shown : allowed ? 'lesson' : 'blocked';
     if (next !== mode) {
       mode = next;
       cover.remove();
@@ -124,10 +127,12 @@
         document.querySelectorAll('audio,video').forEach((m) => (m as HTMLMediaElement).pause());
       }
     }
+    const uploads = inStudio ? ' Uploads in progress keep going.' : '';
     if (mode === 'blocked')
-      text.textContent =
-        inStudio && state?.studio !== undefined
-          ? 'YouTube Studio opens while the timer runs on a task that links to it. Uploads in progress keep going.'
+      text.textContent = opens
+        ? 'YouTube opens while this task’s timer runs.' + uploads
+        : inStudio && state?.studio !== undefined
+          ? 'YouTube Studio opens while the timer runs on a task that links to it.' + uploads
           : 'This site is on your ban list. ' +
             (end === -1
               ? 'Your blocks keep it blocked with no end set.'

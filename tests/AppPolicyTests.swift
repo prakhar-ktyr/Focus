@@ -46,6 +46,13 @@ enum PolicyTests {
         precondition(!rules.contains(id: "com.apple.Safari.WebApp.example", name: "Calendar"))
         precondition(!rules.contains(id: "com.google.Chrome", name: "Chrome"))
         precondition(!rules.contains(id: "org.test.reader", name: "YouTube"))
-        print("Native schedule boundaries, windows, end times, menu lines, browser IDs and web app matching passed.")
+        // A task that opens YouTube opens its web app too, until the timer ends. Other apps stay hidden.
+        var opened = rules
+        opened.opened = .init(apps: ["web:YouTube"], until: ms(date(19, 14)))
+        for (hour, hidden) in [(13, false), (14, true)] {
+            precondition(opened.contains(id: "com.google.Chrome.app.example", name: "YouTube", at: date(19, hour)) == hidden)
+            precondition(opened.contains(id: "com.apple.Safari", name: "Safari", at: date(19, hour)))
+        }
+        print("Native schedule boundaries, windows, end times, menu lines, browser IDs, web app matching and opened apps passed.")
     }
 }

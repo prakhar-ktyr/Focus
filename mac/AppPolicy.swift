@@ -17,6 +17,11 @@ struct AppPolicy: Codable, Equatable {
         let start: Double
         let end: Double
     }
+    /// Apps that the running task opens until its timer ends, such as YouTube as a web app.
+    struct Opening: Codable, Equatable {
+        let apps: [String]
+        let until: Double
+    }
     let apps: [String]
     let until: Double
     let schedule: Schedule?
@@ -24,6 +29,7 @@ struct AppPolicy: Codable, Equatable {
     let owner: Int32
     /// The Chrome profile whose companion wrote these rules. Focus.app serves one at a time.
     var profile: String? = nil
+    var opened: Opening? = nil
 
     /// A window that ends here never ends: its blocks run back to back. The latest JavaScript date.
     static let noEnd = 8.64e15
@@ -97,18 +103,21 @@ struct AppPolicy: Codable, Equatable {
         return date.formatted(.dateTime.month(.abbreviated).day()) + ", " + time
     }
 
-    func contains(id: String, name: String) -> Bool {
+    func contains(id: String, name: String, at date: Date = Date()) -> Bool {
         let key = id.lowercased()
         // Keep the study browser, system controls and both Focus processes accessible.
         let protected = ["com.google.chrome", "com.apple.finder", "com.apple.systempreferences",
                          "com.apple.dock", "com.apple.loginwindow", "com.apple.systemuiserver",
                          "com.prakharktyr.focus", "com.prakharktyr.focus.guard"]
         guard !protected.contains(key) else { return false }
-        if apps.contains(where: { $0.lowercased() == key }) { return true }
         // Installed web apps have per-machine identifiers. Match their names only
         // inside known Safari and Chromium web-app families.
         let web = ["com.apple.safari.webapp.", "com.google.chrome.app.", "com.microsoft.edgemac.app.",
                    "com.brave.browser.app."].contains { key.hasPrefix($0) }
-        return web && apps.contains { $0 == "web:" + name }
+        func listed(_ apps: [String]) -> Bool {
+            apps.contains { $0.lowercased() == key || (web && $0 == "web:" + name) }
+        }
+        if let opened, opened.until > date.timeIntervalSince1970 * 1000, listed(opened.apps) { return false }
+        return listed(apps)
     }
 }

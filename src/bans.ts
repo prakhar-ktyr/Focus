@@ -1,8 +1,9 @@
+const youTube = ['youtube.com', 'youtu.be', 'youtube-nocookie.com'] as const;
 // Each key is an editable entry. Aliases cover the same service or browser edition.
 export const siteGroups = [
   ['X / Twitter', 'x.com', 'twitter.com'],
   ['Reddit', 'reddit.com', 'redd.it'],
-  ['YouTube', 'youtube.com', 'youtu.be', 'youtube-nocookie.com'],
+  ['YouTube', ...youTube],
   ['Instagram', 'instagram.com'],
   ['Facebook', 'facebook.com', 'fb.watch'],
   ['Threads', 'threads.com', 'threads.net'],
@@ -45,8 +46,10 @@ export const browserGroups = [
   ['Tor Browser', 'org.torproject.torbrowser'],
   ['Atlas', 'com.openai.atlas'],
 ];
+// YouTube installed as a web app, which the Mac helper knows by its name.
+export const youTubeApp = 'web:YouTube';
 export const appGroups = [
-  ['YouTube', 'web:YouTube'],
+  ['YouTube', youTubeApp],
   ['TV', 'com.apple.TV'],
   ['Games', 'com.apple.games'],
   ['Chess', 'com.apple.Chess'],
@@ -127,8 +130,9 @@ export function domains(bans: Bans): string[] {
 const builtIn = new Set(domains(defaultBans()));
 export const optionalDomains = (bans: Bans) => domains(bans).filter((d) => !builtIn.has(d));
 export const matches = (sites: string[]) => sites.map((site) => '*://*.' + site + '/*');
-export const includesSite = (hostname: string, sites: string[]) =>
+export const includesSite = (hostname: string, sites: readonly string[]) =>
   sites.some((site) => hostname === site || hostname.endsWith('.' + site));
+export const isYouTube = (hostname: string) => includesSite(hostname, youTube);
 export function appIDs(bans: Bans): string[] {
   const groups = [...browserGroups, ...appGroups];
   return [...new Set(bans.apps.flatMap(({ id }) => groups.find((g) => g[1] === id)?.slice(1) ?? [id]))];

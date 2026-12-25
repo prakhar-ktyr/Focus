@@ -1,4 +1,4 @@
-import { domains, matches, optionalDomains } from './bans.js';
+import { domains, isYouTube, matches, optionalDomains } from './bans.js';
 import { lasting } from './format.js';
 import { pickApp, notifyMenu, connectMenu, hideMenu, reconnectMenu } from './menu.js';
 import { focusTabs, openResource, watchResources } from './resource.js';
@@ -9,8 +9,10 @@ import {
   initial,
   nextStart,
   offersStudio,
+  opensYouTube,
   permittedStudio,
   permittedVideo,
+  permittedYouTube,
   protectedUntil,
   sameState,
   update,
@@ -28,32 +30,36 @@ const signIn = ['accounts.youtube.com'];
 const studio = '^https?://studio[.]youtube[.]com/';
 
 function rules(state: State): chrome.declarativeNetRequest.Rule[] {
-  const sites = domains(state.bans);
-  if (!state.until || !sites.length) return [];
+  if (!state.until) return [];
   const type = dnr.RuleActionType;
   const resource = dnr.ResourceType;
-  const result: chrome.declarativeNetRequest.Rule[] = [
-    {
-      id: 1,
-      priority: 1,
-      condition: {
-        requestDomains: sites,
-        excludedRequestDomains: signIn,
-        resourceTypes: [resource.MAIN_FRAME],
+  const result: chrome.declarativeNetRequest.Rule[] = [];
+  const block = (id: number, requestDomains: string[], extensionPath: string) => {
+    // Chrome refuses a rule without any domains.
+    if (!requestDomains.length) return;
+    const condition = { requestDomains, excludedRequestDomains: signIn };
+    result.push(
+      {
+        id,
+        priority: 1,
+        condition: { ...condition, resourceTypes: [resource.MAIN_FRAME] },
+        action: { type: type.REDIRECT, redirect: { extensionPath } },
       },
-      action: { type: type.REDIRECT, redirect: { extensionPath: '/blocked.html' } },
-    },
-    {
-      id: 2,
-      priority: 1,
-      condition: {
-        requestDomains: sites,
-        excludedRequestDomains: signIn,
-        resourceTypes: [resource.SUB_FRAME],
+      {
+        id: id + 1,
+        priority: 1,
+        condition: { ...condition, resourceTypes: [resource.SUB_FRAME] },
+        action: { type: type.BLOCK },
       },
-      action: { type: type.BLOCK },
-    },
-  ];
+    );
+  };
+  const sites = domains(state.bans);
+  const others = sites.filter((site) => !isYouTube(site));
+  block(1, others, '/blocked.html');
+  // The rest is about YouTube, which the running task can open altogether.
+  if (permittedYouTube(state)) return result;
+  // Its notice can say that a task opens it.
+  block(7, sites.filter(isYouTube), '/blocked.html?youtube');
   const video = permittedVideo(state);
   if (video)
     result.push(
@@ -133,7 +139,10 @@ function guardState(state: State, now = Date.now()) {
     lesson: video ? watchURL(video) : '',
     // Whether YouTube Studio may open now. Left out when no task can open it.
     studio: offersStudio(state.bans) ? permittedStudio(state) : undefined,
-    ends: state.session?.ends,
+    // The sites that the current task opens while its timer runs.
+    opens: opensYouTube(state) ? domains(state.bans).filter(isYouTube) : undefined,
+    // When the running timer ends. A paused one opens nothing.
+    ends: state.session?.pausedAt ? undefined : state.session?.ends,
   };
 }
 
@@ -175,7 +184,7 @@ async function enforce(state: State, now: number) {
   const guard = guardState(state, now);
   const key = JSON.stringify(guard);
   if (key !== lastGuard) {
-    await dnr.updateDynamicRules({ removeRuleIds: [1, 2, 3, 4, 5, 6], addRules: rules(state) });
+    await dnr.updateDynamicRules({ removeRuleIds: [1, 2, 3, 4, 5, 6, 7, 8], addRules: rules(state) });
     await chrome.action.setBadgeText({ text: state.until ? 'ON' : '' });
     await chrome.action.setBadgeBackgroundColor({ color: '#17624b' });
     await chrome.storage.session.set({ guard });

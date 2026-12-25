@@ -1,3 +1,5 @@
+import { permittedYouTube, youTubeBlocked, type State } from './policy.js';
+
 // The tab Focus opened for a resource or a lesson, and whether it has since loaded another page.
 type Opened = { url: string; id: number; at: number; moved?: boolean };
 type Key = 'resourceTab' | 'tutorialTab';
@@ -27,19 +29,22 @@ async function show(tab: chrome.tabs.Tab, url?: string) {
 
 // Open a link in the tab Focus opened for it, without asking Chrome for access to browsing
 // history. A tab that Focus has since blocked goes back to the link: one that its notice took
-// over, or for a lesson or YouTube Studio, one on another YouTube page while `youTubeBlocked`.
-export async function openResource(url: string, youTubeBlocked = false) {
+// over, or for a lesson or YouTube Studio, one on another YouTube page while YouTube is blocked.
+export async function openResource(url: string, state: State) {
   const lesson = url.startsWith(lessons);
   const toStudio = inStudio(url);
+  const toYouTube = onYouTube(url);
   const key: Key = lesson ? 'tutorialTab' : 'resourceTab';
   const prior = (await chrome.storage.session.get(key))[key] as Opened | undefined;
   const tab = prior?.url === url ? await chrome.tabs.get(prior.id).catch(() => undefined) : undefined;
   if (tab?.id !== undefined) {
     // Studio stays on the page it was on. Loading it again would lose an upload in progress.
-    if (toStudio && tab.url && inStudio(tab.url)) return show(tab);
+    // So does any YouTube page while the task opens all of YouTube.
+    const stays = toYouTube && permittedYouTube(state) ? onYouTube : toStudio ? inStudio : undefined;
+    if (tab.url && stays?.(tab.url)) return show(tab);
     const notice = !tab.url && (await focusTabs()).some((c) => c.tabId === tab.id);
     const elsewhere = !!tab.url && tab.url !== url && onYouTube(tab.url);
-    if (notice || ((lesson || toStudio) && youTubeBlocked && elsewhere)) {
+    if (notice || ((lesson || toStudio) && youTubeBlocked(state) && elsewhere)) {
       // Recorded first: the tab may be this dashboard, which the load replaces. That load isn't a move.
       await remember(key, url, tab.id);
       return show(tab, url);
@@ -49,10 +54,11 @@ export async function openResource(url: string, youTubeBlocked = false) {
   }
   // A tab that already shows the link, such as one from before Focus or Chrome restarted. A link
   // to Studio as a whole fits any page of it.
-  const pattern = lesson ? '*://www.youtube.com/watch*' : toStudio ? studio + '/*' : undefined;
-  const whole = toStudio && new URL(url).pathname === '/';
+  const pattern = toStudio ? studio + '/*' : toYouTube ? '*://*.youtube.com/*' : undefined;
+  const { href, pathname } = new URL(url);
+  const whole = toStudio && pathname === '/';
   const showing = pattern
-    ? (await chrome.tabs.query({ url: pattern })).find((t) => whole || t.url === url)
+    ? (await chrome.tabs.query({ url: pattern })).find((t) => whole || t.url === href)
     : undefined;
   if (showing?.id !== undefined) {
     await remember(key, url, showing.id);

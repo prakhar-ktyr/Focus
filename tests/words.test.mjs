@@ -94,6 +94,34 @@ test('a break says whether resuming extends protection', () => {
   );
 });
 
+test('the promise says when a task opens YouTube', () => {
+  const idle = planned();
+  idle.tasks[0].youTube = true;
+  const promise = (s, at = sat(13)) => promiseText(s, 60, at);
+  assert.match(promise(idle), /No early unlock\. YouTube stays open while the timer runs\.$/);
+  const running = act(idle, { type: 'start', minutes: 60 }, sat(13));
+  assert.match(
+    promise(running),
+    /^YouTube is open while the timer runs\. The rest of your ban list stays active until \S+/,
+  );
+  const paused = act(running, 'pause', sat(13, 20));
+  assert.match(promise(paused, sat(13, 20)), /YouTube opens again when you resume\.$/);
+  assert.match(
+    promise(act(paused, 'read', sat(14, 30)), sat(14, 30)),
+    /for the last 40 min, apart from YouTube\.$/,
+  );
+  // Protection that is already on, with and without a session that outlasts it.
+  const locked = act({ ...idle, until: sat(13, 30) }, 'read', sat(13));
+  assert.match(promise(locked), /No early unlock\. YouTube opens while the timer runs\.$/);
+  assert.match(
+    promiseText(locked, 10, sat(13)),
+    /^Protection is already on until .+\. Starting opens YouTube while the timer runs\.$/,
+  );
+  // Without a YouTube ban there is nothing to say.
+  idle.bans.sites = ['x.com'];
+  assert.doesNotMatch(promise(idle), /YouTube/);
+});
+
 test('the Mac helper keeps the real end of blocks that run past its four weeks', () => {
   // Every day, all day, has no end.
   assert.equal(helperWindows(planned(block({ days: everyDay, ...ALL_DAY })), sat(13)).at(-1).end, NO_END);

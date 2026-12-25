@@ -531,6 +531,26 @@ input[role='switch']:checked::before {
   margin: -7px -9px -7px 0;
   text-align: right;
 }
+#youTubeOption {
+  margin: 4px 0 20px;
+}
+#youTubeOption .check {
+  align-items: baseline;
+}
+#youTubeOption .check:has(:disabled) {
+  color: var(--muted);
+  cursor: default;
+}
+#youTubeOption input {
+  flex: none;
+  margin-right: 8px;
+  vertical-align: baseline;
+  translate: 0 2px;
+}
+#youTubeHelp {
+  margin: 2px 0 0 23px;
+  font-size: 13px;
+}
 .presets {
   display: flex;
   flex-wrap: wrap;
