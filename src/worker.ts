@@ -159,12 +159,13 @@ async function registerSites(state: State) {
   } else if (registered.length) await chrome.scripting.unregisterContentScripts({ ids: [dynamicID] });
   priorSites = key;
   if (!sites.length) return;
-  // Attach to tabs opened before the extension or a custom domain was added.
+  // Attach to tabs opened before Focus was added or reloaded, or before a custom domain was added.
   const tabs = await chrome.tabs.query({ url: matches(sites) });
-  for (const tab of tabs)
-    if (tab.id !== undefined) {
-      void chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['guard.js'] }).catch(() => {});
-    }
+  for (const { id: tabId } of tabs)
+    if (tabId !== undefined)
+      void chrome.scripting
+        .executeScript({ target: { tabId, allFrames: true }, files: ['guard.js'] })
+        .catch(() => {});
 }
 
 let lastGuard = '';

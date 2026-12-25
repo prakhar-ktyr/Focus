@@ -9,6 +9,7 @@ const directory = await mkdtemp(join(tmpdir(), 'focus-upgrade-'));
 const path = join(directory, 'extension');
 const base = 'chrome-extension://ofcanglkccdnofcfpjdflfjoheikglec/index.html';
 const build = resolve('dist/extension');
+const lesson = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
 const errors = [];
 let browser;
 try {
@@ -19,11 +20,19 @@ try {
   await writeFile(
     join(path, 'worker.js'),
     `
+    chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_AND_UNTRUSTED_CONTEXTS' });
     chrome.runtime.onMessage.addListener((action, sender, reply) => {
-      chrome.storage.local.get("state").then(reply);
+      chrome.storage.local.get("state").then(({ state }) =>
+        reply(action.type === 'guard' ? { sites: ['youtube.com'], until: state.until, lesson: '' } : { state }),
+      );
       return true;
     });`,
   );
+  // Old page guards also went on after a reload, unlike these.
+  const guard = await readFile(join(build, 'guard.js'), 'utf8');
+  const oldGuard = guard.replace(/if \(replaced\(\)\)\s+return;\s+(const now|render)/g, '$1');
+  assert.equal(guard.split('replaced()').length - oldGuard.split('replaced()').length, 2);
+  await writeFile(join(path, 'guard.js'), oldGuard);
   browser = await chromium.launchPersistentContext(join(directory, 'profile'), {
     channel: 'chromium',
     headless: true,
@@ -36,6 +45,13 @@ try {
   });
   browser.setDefaultTimeout(8000);
   browser.on('weberror', (event) => errors.push(event.error().message));
+  // Stand-ins for YouTube and for YouTube Studio, which has a player in a frame.
+  await browser.route(/^https?:/, (route) => {
+    const studio = new URL(route.request().url()).hostname === 'studio.youtube.com';
+    const player = studio ? '<iframe src="https://www.youtube.com/embed/x"></iframe>' : '';
+    const body = '<!doctype html><p id="page">Page</p><video></video>' + player;
+    return route.fulfill({ contentType: 'text/html', body });
+  });
   const manager = await browser.newPage();
   await manager.goto('chrome://extensions/');
   // Unpacked extension reloads require Developer mode in the disposable profile.
@@ -61,6 +77,11 @@ try {
   legacy.completed = 4;
   legacy.until = Date.now() + 3600_000;
   await worker.evaluate((state) => chrome.storage.local.set({ state }), legacy);
+  // A YouTube tab that the old version covered.
+  const watching = await browser.newPage();
+  await watching.goto(lesson);
+  const shown = watching.locator('#page');
+  await shown.waitFor({ state: 'hidden' });
 
   // Updating files alone leaves the running worker unchanged.
   await cp(build, path, { recursive: true });
@@ -92,8 +113,52 @@ try {
   await current.click('#bans');
   await current.click('#showApps');
   assert(await current.getByRole('checkbox', { name: 'Safari' }).isChecked());
-  assert.deepEqual(errors, []);
+  await current.keyboard.press('Escape');
   console.log('Recovered from an old worker and preserved the tasks, schedule, progress and lock.');
+
+  // A video plays on in a tab from before the reload. A guard that is left there would pause it.
+  const plays = (tab) =>
+    tab.evaluate(async () => {
+      const video = document.querySelector('video');
+      video.play().catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return !video.paused;
+    });
+  await shown.waitFor({ state: 'hidden' });
+  await current.click('#start');
+  await current.click('#video');
+  await current.fill('#link', lesson);
+  await current.click('#saveLink');
+  await shown.waitFor();
+  assert(await plays(watching), 'a guard from before the upgrade paused the lesson');
+
+  // The same goes for a reload of this version, also for a player in a frame.
+  await current.bringToFront();
+  await current.click('#edit');
+  await current.click('#studioLink');
+  await current.click('#update .primary');
+  await current.locator('#notes').waitFor({ state: 'hidden' });
+  const studio = await browser.newPage();
+  await studio.goto('https://studio.youtube.com/');
+  const parts = [studio.locator('#page'), studio.frameLocator('iframe').locator('#page')];
+  for (const part of parts) await part.waitFor();
+  await current.bringToFront();
+  await current.click('#stop');
+  for (const part of parts) await part.waitFor({ state: 'hidden' });
+  const reopened = browser.waitForEvent('page');
+  await current
+    .evaluate(async () => {
+      await chrome.storage.local.set({ reopenAfterUpdate: Date.now() + 60_000 });
+      chrome.runtime.reload();
+    })
+    .catch(() => {});
+  const reloaded = await reopened;
+  await reloaded.waitForURL(base);
+  await reloaded.click('#start');
+  for (const part of parts) await part.waitFor();
+  assert(await plays(studio), 'a guard from before the reload paused a video');
+  assert.deepEqual(errors, []);
+  console.log('Tabs that were open while Focus reloaded were covered and shown again.');
 } finally {
   await browser?.close();
   await rm(directory, { recursive: true, force: true });

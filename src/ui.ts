@@ -54,6 +54,8 @@ let pending: unknown;
 let displayedMinute = 0;
 let listKey = '';
 let editing = '';
+// The running worker's API when it differs from this page's. The oldest workers don't send one.
+let workerAPI: number | undefined;
 
 function error(message: string) {
   const box = el('error');
@@ -98,6 +100,7 @@ async function send(action: Action): Promise<boolean> {
     // Unpacked files can change while Chrome is still running the previous
     // service worker. Only a current worker understands these tasks and bans.
     if (result.api !== API) {
+      workerAPI = result.api;
       for (const open of document.querySelectorAll<HTMLDialogElement>('dialog[open]')) open.close();
       document.querySelector('nav')!.hidden = true;
       document.querySelector('main')!.hidden = true;
@@ -125,6 +128,10 @@ async function send(action: Action): Promise<boolean> {
 el('reloadFocus').onclick = async () => {
   try {
     await chrome.storage.local.set({ reopenAfterUpdate: Date.now() + 60_000 });
+    // Guards from before API 12 go on in their tabs after a reload, covering pages and pausing
+    // videos. Tell them to let go first. The new version covers those tabs again.
+    if ((workerAPI ?? 0) < 12)
+      await chrome.storage.session.set({ guard: { sites: [], until: 0, lesson: '' } });
     chrome.runtime.reload();
   } catch {
     error('Open chrome://extensions and click Reload on Focus for Mac.');

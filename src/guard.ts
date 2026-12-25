@@ -16,6 +16,9 @@
   };
   let state: Guard | undefined;
   let mode = '';
+  // Reloading Focus leaves this script in its tab without a connection. The new version adds its
+  // own, so this one stops, or it would go on covering the page and pausing its videos.
+  const replaced = () => !chrome.runtime?.id;
   let timer: number | undefined;
   const styles = document.createElement('style');
   const cover = document.createElement('div');
@@ -77,6 +80,7 @@
   }
 
   function render() {
+    if (replaced()) return;
     const now = Date.now();
     const running = (state?.ends ?? 0) > now;
     const address = location.origin + location.pathname;
@@ -141,7 +145,7 @@
     if (Number.isFinite(boundary)) timer = window.setTimeout(refresh, boundary - Date.now() + 10);
   }
   function refresh() {
-    if (!chrome.runtime?.id) return;
+    if (replaced()) return;
     chrome.runtime
       .sendMessage({ type: 'guard' })
       .then(sync)
@@ -150,6 +154,7 @@
   document.addEventListener(
     'play',
     (e) => {
+      if (replaced()) return;
       render();
       if (mode === 'blocked' && e.target instanceof HTMLMediaElement) e.target.pause();
     },
@@ -158,8 +163,8 @@
   document.addEventListener(
     'ended',
     (e) => {
-      if (mode !== 'lesson' || !(e.target instanceof HTMLVideoElement) || e.target.closest('.ad-showing'))
-        return;
+      if (replaced() || mode !== 'lesson') return;
+      if (!(e.target instanceof HTMLVideoElement) || e.target.closest('.ad-showing')) return;
       e.stopImmediatePropagation();
       chrome.runtime.sendMessage({ type: 'dashboard' }).catch(() => {});
     },
