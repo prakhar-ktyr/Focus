@@ -287,7 +287,6 @@ function render() {
     b.setAttribute('aria-pressed', String(!custom && minutes === Number(b.dataset.time)));
   el('custom').setAttribute('aria-pressed', String(custom));
   renderTasks();
-  if (dialog('notes').open) youTubeHelp();
   if (dialog('videos').open) renderLesson();
   if (dialog('history').open) renderHistory();
   tick();
@@ -395,28 +394,10 @@ el('edit').onclick = () => {
   input('next').value = task.note;
   input('taskLink').value = task.url;
   input('youTube').checked = !!task.youTube;
+  visible('youTubeOption', youTubeBanned(state.bans));
   linkHelp();
-  youTubeHelp();
   dialog('notes').showModal();
 };
-// What opening all of YouTube means, or when that can be turned on. Like the ban list, it can't
-// be loosened during protection.
-function youTubeHelp() {
-  const saved = !!state.tasks.find((task) => task.id === editing)?.youTube;
-  const end = protectedUntil(state, Date.now());
-  const box = input('youTube');
-  visible('youTubeOption', youTubeBanned(state.bans));
-  box.disabled = !!end && !saved;
-  text(
-    'youTubeHelp',
-    !end || box.checked
-      ? 'Nothing on YouTube is blocked then, including Shorts and recommendations.'
-      : 'You can turn this on ' +
-          (saved ? 'again ' : '') +
-          (end === Infinity ? 'once protection ends.' : 'after ' + time(end) + '.'),
-  );
-}
-input('youTube').onchange = youTubeHelp;
 // One click links a task to YouTube Studio, which a YouTube ban otherwise blocks.
 function linkHelp() {
   visible('studioLink', offersStudio(state.bans) && !isStudio(input('taskLink').value));

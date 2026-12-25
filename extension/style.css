@@ -537,10 +537,6 @@ input[role='switch']:checked::before {
 #youTubeOption .check {
   align-items: baseline;
 }
-#youTubeOption .check:has(:disabled) {
-  color: var(--muted);
-  cursor: default;
-}
 #youTubeOption input {
   flex: none;
   margin-right: 8px;

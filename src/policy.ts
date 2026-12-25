@@ -64,7 +64,7 @@ export type State = {
 
 // The dashboard compares this with the running worker. Chrome can serve new
 // files to a page while the previous service worker is still running.
-export const API = 13;
+export const API = 14;
 // There is no early unlock, so cap a single session to limit a mistyped length.
 export const MIN_MINUTES = 5;
 export const MAX_MINUTES = 8 * 60;
@@ -414,9 +414,6 @@ function checkTask(input: NewTask, s: State, saved?: Task): Omit<Task, 'id' | 's
   if (note.length > 280) throw Error('Shorten the next step to 280 characters or fewer.');
   // Left out where a page doesn't offer it, which keeps what the task has.
   const youTube = input.youTube === undefined ? !!saved?.youTube : input.youTube === true;
-  // Like the ban list, this can't be loosened during protection.
-  if (youTube && !saved?.youTube && s.until && youTubeBanned(s.bans))
-    throw Error('You can open all of YouTube for a task after protection ends.');
   const opens = youTube ? { youTube } : {};
   if (url) {
     let parsed: URL;

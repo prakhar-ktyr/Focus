@@ -1,6 +1,6 @@
 # Focus for Mac
 
-A local study list and distraction blocker. Schedule protected hours, turn protection on after a delay, or start a session of 5 minutes to 8 hours. Only websites and applications on your ban list are restricted. Nothing ends a block before its displayed end: a break pauses the timer and stopping it ends the session, but the ban list stays on.
+A local study list and distraction blocker. Schedule protected hours, turn protection on after a delay, or start a session of 5 minutes to 8 hours. Only websites and applications on your ban list are restricted. Nothing ends a block before its displayed end: a break pauses the timer and stopping it ends the session, but the ban list stays on. The one exception is YouTube, which a task can open while its timer runs.
 
 ![Focus dashboard showing the current task, session lengths and the task list](docs/study.png)
 
@@ -57,7 +57,7 @@ With YouTube selected, add a task with a YouTube link or use **Add tutorial** to
 
 To work on a channel of your own, put `studio.youtube.com` after a task's title or click **Use YouTube Studio** in **Edit task**. YouTube Studio, where you upload videos and see their stats and comments, then opens while that task's timer runs. Unlike a tutorial, the link can be added while protection is on. The rest of YouTube stays blocked, even where Studio links to it, and players inside Studio don't suggest other videos. When the timer stops, pauses or ends, or you switch tasks, Focus covers Studio without closing or reloading it, so an upload in progress keeps going. Starting again shows the same page. If you don't have a channel yet, create it while protection is off. To block Studio as well, add `studio.youtube.com` to your ban list.
 
-When a task needs more of YouTube, such as looking at what is trending before you make a video, turn on **Open all of YouTube while the timer runs** in **Edit task**. While that task's timer runs, Focus blocks and hides nothing on YouTube. That includes Shorts, recommendations, YouTube players on other sites and YouTube as a web app on your Mac. The rest of your ban list stays blocked. When the timer stops, pauses or ends, or you switch tasks, Focus covers YouTube again at once. Its tabs stay open and show again when you start. Give the task a link to a search or a channel, and Start takes you straight to that page. Like the ban list, this can be turned on only while protection is off. You can turn it off at any time. The task list shows which tasks open YouTube.
+When a task needs more of YouTube, such as looking at what is trending before you make a video, turn on **Open all of YouTube while the timer runs** in **Edit task**. While that task's timer runs, Focus blocks and hides nothing on YouTube. That includes Shorts, recommendations, YouTube players on other sites and YouTube as a web app on your Mac. The rest of your ban list stays blocked. When the timer stops, pauses or ends, or you switch tasks, Focus covers YouTube again at once. Its tabs stay open and show again when you start. Give the task a link to a search or a channel, and Start takes you straight to that page. You can also save a tutorial to it at any time. This can be turned on or off whenever you like, even while protection is on. The task list shows which tasks open YouTube.
 
 ## How protection works
 

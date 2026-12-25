@@ -383,7 +383,7 @@ test('a task can open YouTube Studio despite a YouTube ban, only while its timer
   assert.deepEqual(opens(act(s, start)), [false, studio]);
   assert.equal(studyLink(act(act(s, start), 'pause'), now), studio);
 });
-test('a task can open all of YouTube while its timer runs, if that was turned on outside protection', () => {
+test('a task can open all of YouTube, only while its timer runs', () => {
   const channel = 'https://www.youtube.com/@some-channel';
   const edit = (fields) => ({
     type: 'edit',
@@ -423,14 +423,12 @@ test('a task can open all of YouTube while its timer runs, if that was turned on
   // An edit that doesn't mention the choice keeps it.
   video = research(act(running, edit({ url: link })));
   assert.deepEqual([video.url, video.video, video.youTube], ['', 'dQw4w9WgXcQ', true]);
-  // During protection it can be turned off but not on, for this task or a new one.
+  // It can be turned off and on during protection too, also while the timer runs.
+  assert.throws(() => act(running, edit({ youTube: false })), /turn on Open all of YouTube/);
   const off = act(running, edit({ url: '', youTube: false }));
   assert.deepEqual([permittedYouTube(off), 'youTube' in research(off)], [false, false]);
-  const later = /open all of YouTube for a task after protection ends/;
-  assert.throws(() => act(off, edit({ youTube: true })), later);
-  assert.throws(() => act(s, { ...add('More'), tasks: [{ title: 'More', youTube: true }] }), later);
-  assert.equal(research(update(off, edit({ youTube: true }), sat(17))).youTube, true);
-  assert.throws(() => act(running, edit({ youTube: false })), /turn on Open all of YouTube/);
+  assert.deepEqual(opens(act(off, edit({ youTube: true }))), [true, channel]);
+  assert.equal(permittedYouTube(act(act(off, 'stop'), edit({ youTube: true }))), false);
   // All of YouTube includes Studio, even when Studio is on the ban list too.
   const bans = (sites) => ({ type: 'bans', bans: { ...initial().bans, sites } });
   const studio = 'https://studio.youtube.com';

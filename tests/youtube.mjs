@@ -209,7 +209,7 @@ try {
   await covered();
   console.log('A task gained and lost its Studio link while its timer ran');
 
-  // Opening all of YouTube is up to the task too, but like the ban list only outside protection.
+  // A task can open all of YouTube too. That can be turned on during protection.
   const story = 'Rehearse a project story';
   const channel = 'https://www.youtube.com/@some-channel';
   const all = page.locator('#youTube');
@@ -217,17 +217,12 @@ try {
     await page.click('#update .primary');
     await page.locator('#notes').waitFor({ state: 'hidden' });
   };
-  await page.click('#edit');
-  assert(await all.isDisabled());
-  assert.match(await page.locator('#youTubeHelp').innerText(), /^You can turn this on after /);
-  await page.keyboard.press('Escape');
-  await change({ until: 0, session: undefined });
+  await page.click('#stop');
   await page.click('#edit');
   await all.check();
   await page.fill('#taskLink', channel);
   await save();
   await task(story).getByText('Opens YouTube').waitFor();
-  await change({ until: Date.now() + 3 * 3600000 });
   const waits = /^YouTube opens while this task’s timer runs\.$/;
   await noStudio(waits);
   assert.match(await page.locator('#promise').innerText(), /Starting opens YouTube while the timer runs\.$/);
@@ -256,7 +251,7 @@ try {
   const embedded = post.frameLocator('#preview').locator('.ytp-pause-overlay');
   await embedded.waitFor();
   await blocked('https://x.com/', undefined, '#blocked');
-  console.log('A task opened all of YouTube, chosen outside protection, and nothing else on the ban list');
+  console.log('A task opened all of YouTube, chosen during protection, and nothing else on the ban list');
 
   // A break covers every YouTube page. Starting again shows them as they were, without another tab.
   const watching = 'https://www.youtube.com/watch?v=EerdGm-ehJQ';
@@ -280,7 +275,7 @@ try {
   await shown.waitFor();
   await closes();
   await page.locator('#start').filter({ hasText: 'Start 10 min →' }).waitFor();
-  // A tutorial for this task has no limits. Turning the choice off closes YouTube until protection ends.
+  // A tutorial for this task has no limits. Turning the choice off closes YouTube at once.
   await returns(watching, () => page.click('#start'), site, '#page');
   await page.click('#video');
   await page.fill('#link', 'https://youtu.be/dQw4w9WgXcQ');
@@ -290,14 +285,26 @@ try {
   assert.equal((await stored(story)).video, 'dQw4w9WgXcQ');
   await page.click('#edit');
   await all.uncheck();
-  assert.match(await page.locator('#youTubeHelp').innerText(), /^You can turn this on again after /);
   await page.fill('#taskLink', '');
   await save();
   await closes();
   assert.equal((await stored(story)).youTube, undefined);
-  await page.click('#edit');
-  assert(await all.isDisabled());
   console.log('A break, another task, the end of the timer and turning the choice off covered YouTube again');
+
+  // Turning it on again shows YouTube at once, as the timer still runs.
+  await page.click('#edit');
+  await all.check();
+  await save();
+  await shown.waitFor();
+  // Without YouTube on the ban list there is nothing to choose, and an edit keeps the choice.
+  await change({ until: 0, session: undefined, bans: { sites: ['x.com'], apps: [] } });
+  await page.click('#edit');
+  assert(await page.locator('#youTubeOption').isHidden());
+  await page.fill('#next', 'Compare five');
+  await save();
+  const { note, youTube } = await stored(story);
+  assert.deepEqual([note, youTube], ['Compare five', true]);
+  console.log('The choice opened YouTube while the timer ran, and stayed when YouTube left the ban list');
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();
