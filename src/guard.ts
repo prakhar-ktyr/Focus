@@ -78,7 +78,10 @@
       (state.ends ?? 0) > now &&
       window === top;
     const hostname = location.hostname.toLowerCase().replace(/[.]$/, '');
-    const listed = state?.sites.some((d) => hostname === d || hostname.endsWith('.' + d));
+    // Google signs in to all its sites through accounts.youtube.com, which has no videos.
+    const listed =
+      hostname !== 'accounts.youtube.com' &&
+      state?.sites.some((d) => hostname === d || hostname.endsWith('.' + d));
     const end = state?.lasts ?? state?.until ?? 0;
     const over = !state?.until || (end !== -1 && end <= now);
     const next = !state || !listed || over ? 'free' : allowed ? 'lesson' : 'blocked';

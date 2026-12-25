@@ -176,6 +176,10 @@ try {
     await blocked(url);
   const other = await tab('https://example.org/');
   await other.locator('#feed').waitFor();
+  // Signing in to Google, even for Gmail, passes through an address of YouTube's that has no videos.
+  const signIn = await tab('https://accounts.youtube.com/accounts/SetSID');
+  await signIn.locator('#feed').waitFor();
+  await signIn.close();
   console.log('Blocked direct navigation and preserved unrelated sites');
   await page.click('#video');
   await page.fill('#link', 'https://youtu.be/dQw4w9WgXcQ?list=abc');

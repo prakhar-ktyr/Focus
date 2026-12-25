@@ -21,6 +21,8 @@ import {
 const dnr = chrome.declarativeNetRequest;
 const base = chrome.runtime.getURL('index.html');
 const read = { type: 'read' } as const;
+// Signing in to Google, even for Gmail, passes through this address. It only forwards.
+const signIn = ['accounts.youtube.com'];
 
 function rules(state: State): chrome.declarativeNetRequest.Rule[] {
   const sites = domains(state.bans);
@@ -31,13 +33,21 @@ function rules(state: State): chrome.declarativeNetRequest.Rule[] {
     {
       id: 1,
       priority: 1,
-      condition: { requestDomains: sites, resourceTypes: [resource.MAIN_FRAME] },
+      condition: {
+        requestDomains: sites,
+        excludedRequestDomains: signIn,
+        resourceTypes: [resource.MAIN_FRAME],
+      },
       action: { type: type.REDIRECT, redirect: { extensionPath: '/blocked.html' } },
     },
     {
       id: 2,
       priority: 1,
-      condition: { requestDomains: sites, resourceTypes: [resource.SUB_FRAME] },
+      condition: {
+        requestDomains: sites,
+        excludedRequestDomains: signIn,
+        resourceTypes: [resource.SUB_FRAME],
+      },
       action: { type: type.BLOCK },
     },
   ];
