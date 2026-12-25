@@ -4,8 +4,16 @@
   if (page.focusGuardLoaded) return;
   page.focusGuardLoaded = true;
   // `lasts` is when protection really ends, or -1 while blocks keep it on with no end.
-  // Older workers sent only `until`.
-  type Guard = { sites: string[]; until: number; lasts?: number; lesson: string; ends?: number };
+  // Older workers sent only `until`. `studio` says whether YouTube Studio may open now, and is
+  // missing when no task can open it.
+  type Guard = {
+    sites: string[];
+    until: number;
+    lasts?: number;
+    lesson: string;
+    studio?: boolean;
+    ends?: number;
+  };
   let state: Guard | undefined;
   let mode = '';
   let timer: number | undefined;
@@ -24,7 +32,8 @@
     if (event.isTrusted) chrome.runtime.sendMessage({ type: 'dashboard' }).catch(() => {});
   };
   const text = document.createElement('p');
-  text.style.cssText = 'font:500 20px system-ui;color:#19372e;margin:0 0 20px';
+  text.style.cssText =
+    'font:500 20px/1.35 system-ui;color:#19372e;max-width:580px;text-wrap:balance;margin:0 auto 20px;padding:0 24px';
   const box = document.createElement('div');
   box.append(text, button);
   shadow.append(box);
@@ -69,29 +78,39 @@
 
   function render() {
     const now = Date.now();
+    const running = (state?.ends ?? 0) > now;
+    const address = location.origin + location.pathname;
     // Links in a lesson's description open through YouTube's redirect page, which can ask
     // before it leaves YouTube.
-    const leaving = location.origin + location.pathname === 'https://www.youtube.com/redirect';
+    const leaving = address === 'https://www.youtube.com/redirect';
     const allowed =
-      !!state?.lesson &&
-      (location.href === state.lesson || leaving) &&
-      (state.ends ?? 0) > now &&
-      window === top;
+      !!state?.lesson && (location.href === state.lesson || leaving) && running && window === top;
     const hostname = location.hostname.toLowerCase().replace(/[.]$/, '');
     // Google signs in to all its sites through accounts.youtube.com, which has no videos.
     const listed =
       hostname !== 'accounts.youtube.com' &&
       state?.sites.some((d) => hostname === d || hostname.endsWith('.' + d));
+    // The site in the address bar, which for a frame is the page that holds it.
+    const site = window === top ? location.origin : [...location.ancestorOrigins].at(-1);
+    const inStudio = site === 'https://studio.youtube.com';
+    // Studio opens through YouTube's sign-in page.
+    const signingIn = window === top && address === 'https://www.youtube.com/signin';
+    const studio = running && !!state?.studio && (inStudio || signingIn);
     const end = state?.lasts ?? state?.until ?? 0;
     const over = !state?.until || (end !== -1 && end <= now);
-    const next = !state || !listed || over ? 'free' : allowed ? 'lesson' : 'blocked';
+    // Studio shows as it is, but a player inside it drops the other videos it suggests, as a
+    // lesson does.
+    const shown = window === top || hostname === 'studio.youtube.com' ? 'free' : 'player';
+    const next = !state || !listed || over ? 'free' : studio ? shown : allowed ? 'lesson' : 'blocked';
     if (next !== mode) {
       mode = next;
       cover.remove();
       styles.remove();
       if (mode !== 'free') {
         styles.textContent =
-          mode === 'lesson' ? studyCSS : 'html { overflow:hidden!important } body { display:none!important }';
+          mode === 'blocked'
+            ? 'html { overflow:hidden!important } body { display:none!important }'
+            : studyCSS;
         document.documentElement.append(styles);
       }
       if (mode === 'blocked') {
@@ -103,10 +122,12 @@
     }
     if (mode === 'blocked')
       text.textContent =
-        'This site is on your ban list. ' +
-        (end === -1
-          ? 'Your blocks keep it blocked with no end set.'
-          : 'It stays blocked until ' + until(end) + '.');
+        inStudio && state?.studio !== undefined
+          ? 'YouTube Studio opens while the timer runs on a task that links to it. Uploads in progress keep going.'
+          : 'This site is on your ban list. ' +
+            (end === -1
+              ? 'Your blocks keep it blocked with no end set.'
+              : 'It stays blocked until ' + until(end) + '.');
   }
 
   function sync(next: Guard | null) {

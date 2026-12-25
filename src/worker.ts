@@ -8,6 +8,8 @@ import {
   formatLength,
   initial,
   nextStart,
+  offersStudio,
+  permittedStudio,
   permittedVideo,
   protectedUntil,
   sameState,
@@ -23,6 +25,7 @@ const base = chrome.runtime.getURL('index.html');
 const read = { type: 'read' } as const;
 // Signing in to Google, even for Gmail, passes through this address. It only forwards.
 const signIn = ['accounts.youtube.com'];
+const studio = '^https?://studio[.]youtube[.]com/';
 
 function rules(state: State): chrome.declarativeNetRequest.Rule[] {
   const sites = domains(state.bans);
@@ -77,6 +80,44 @@ function rules(state: State): chrome.declarativeNetRequest.Rule[] {
         },
       },
     );
+  if (permittedStudio(state))
+    result.push(
+      // Studio signs in through YouTube's sign-in page. It only forwards, and the ban list
+      // still applies where it leads.
+      {
+        id: 5,
+        priority: 2,
+        action: { type: type.ALLOW },
+        condition: {
+          regexFilter: studio + '|^https://www[.]youtube[.]com/signin[?]',
+          isUrlFilterCaseSensitive: true,
+          resourceTypes: [resource.MAIN_FRAME],
+        },
+      },
+      // Frames inside Studio, such as the preview of a video.
+      {
+        id: 6,
+        priority: 2,
+        action: { type: type.ALLOW },
+        condition: {
+          initiatorDomains: ['studio.youtube.com'],
+          requestDomains: ['youtube.com'],
+          resourceTypes: [resource.SUB_FRAME],
+        },
+      },
+    );
+  else if (offersStudio(state.bans))
+    // Its notice says how to open Studio, rather than until when it is blocked.
+    result.push({
+      id: 5,
+      priority: 2,
+      action: { type: type.REDIRECT, redirect: { extensionPath: '/blocked.html?studio' } },
+      condition: {
+        regexFilter: studio,
+        isUrlFilterCaseSensitive: true,
+        resourceTypes: [resource.MAIN_FRAME],
+      },
+    });
   return result;
 }
 
@@ -90,6 +131,8 @@ function guardState(state: State, now = Date.now()) {
     until: state.until,
     lasts: lasts === Infinity ? -1 : lasts,
     lesson: video ? watchURL(video) : '',
+    // Whether YouTube Studio may open now. Left out when no task can open it.
+    studio: offersStudio(state.bans) ? permittedStudio(state) : undefined,
     ends: state.session?.ends,
   };
 }
@@ -131,7 +174,7 @@ async function enforce(state: State, now: number) {
   const guard = guardState(state, now);
   const key = JSON.stringify(guard);
   if (key !== lastGuard) {
-    await dnr.updateDynamicRules({ removeRuleIds: [1, 2, 3, 4], addRules: rules(state) });
+    await dnr.updateDynamicRules({ removeRuleIds: [1, 2, 3, 4, 5, 6], addRules: rules(state) });
     await chrome.action.setBadgeText({ text: state.until ? 'ON' : '' });
     await chrome.action.setBadgeBackgroundColor({ color: '#17624b' });
     await chrome.storage.session.set({ guard });

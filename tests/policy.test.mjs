@@ -3,13 +3,16 @@ import assert from 'node:assert/strict';
 import {
   initial,
   update,
+  isStudio,
   nextBlock,
   nextOnce,
   nextStart,
+  offersStudio,
   protectedUntil,
   videoID,
   lesson,
   parseTasks,
+  permittedStudio,
   permittedVideo,
   studyLink,
   formatLength,
@@ -298,6 +301,85 @@ test('a YouTube link becomes the task’s tutorial, only outside protected windo
   assert.deepEqual(plain.tasks.at(-1).url, 'https://youtu.be/EerdGm-ehJQ');
   assert.equal(plain.tasks.at(-1).video, undefined);
   assert.throws(() => videoID('not a link'), /Paste a YouTube watch or youtu\.be link/);
+});
+test('a task can open YouTube Studio despite a YouTube ban, only while its timer runs', () => {
+  const studio = 'https://studio.youtube.com';
+  // Its address works as people type it. Others that only look like it are not links to it.
+  assert.deepEqual(
+    parseTasks(`
+      Upload my first Short studio.youtube.com
+      Check numbers (Studio.YouTube.com/channel/UC1/analytics).
+      studio.youtube.com
+      Reply to comments https://studio.youtube.com/channel/UC1/comments
+      Learn studio.youtube.com https://example.org/guide
+      Read studio.youtube.com.example.org
+      Write to me@studio.youtube.com
+      Open my-studio.youtube.com
+    `).map(({ title, url }) => [title, url]),
+    [
+      ['Upload my first Short', studio],
+      ['Check numbers', 'https://Studio.YouTube.com/channel/UC1/analytics'],
+      ['studio.youtube.com', studio],
+      ['Reply to comments', studio + '/channel/UC1/comments'],
+      ['Learn studio.youtube.com', 'https://example.org/guide'],
+      ['Read studio.youtube.com.example.org', ''],
+      ['Write to me@studio.youtube.com', ''],
+      ['Open my-studio.youtube.com', ''],
+    ],
+  );
+  assert(isStudio('https://Studio.YouTube.com/channel/UC1'));
+  for (const url of [
+    '',
+    'studio.youtube.com',
+    'https://studio.youtube.com.example.org/',
+    'https://studio.youtube.com./',
+    'https://studio.youtube.com:444/',
+    'https://my-studio.youtube.com/',
+    'https://example.org/studio.youtube.com',
+    'https://www.youtube.com/',
+  ])
+    assert(!isStudio(url), url);
+  // Unlike a lesson, it can be added while protection is on.
+  let s = act(scheduled(), add('Upload studio.youtube.com'));
+  const upload = s.tasks.at(-1);
+  assert.deepEqual([upload.title, upload.url, upload.video], ['Upload', studio, undefined]);
+  s = act(s, { type: 'select', id: upload.id });
+  const opens = (state) => [permittedStudio(state), studyLink(state, now)];
+  assert.deepEqual(opens(s), [false, '']);
+  s = act(s, start);
+  assert.deepEqual(opens(s), [true, studio]);
+  assert.deepEqual(opens(act(s, 'pause')), [false, '']);
+  assert.deepEqual(opens(act(act(s, 'pause'), 'resume')), [true, studio]);
+  assert.deepEqual(opens(act(s, 'stop')), [false, '']);
+  assert.equal(permittedStudio(act(s, { type: 'select', id: 'story' })), false);
+  assert.equal(permittedStudio(read(s, sat(13, 50))), false);
+  // It leaves the task's lesson alone, and the lesson stays the only video that plays.
+  const edit = { type: 'edit', id: 'two-sum', title: 'Two Sum', note: '', url: studio };
+  const both = act(act(act(initial(), { type: 'video', link }), edit), start);
+  assert.deepEqual([permittedVideo(both), permittedStudio(both)], ['dQw4w9WgXcQ', true]);
+  assert.equal(studyLink(both, now), studio);
+  // No other part of YouTube can be linked.
+  for (const url of [
+    'https://www.youtube.com/',
+    'https://www.youtube.com/shorts/dQw4w9WgXcQ',
+    'https://music.youtube.com/',
+  ])
+    assert.throws(
+      () => act(initial(), { ...edit, url }),
+      /one YouTube video .+, or to studio\.youtube\.com\./,
+    );
+  assert.throws(() => act(initial(), { ...edit, url: 'https://studio.youtube.com./' }), /on your ban list/);
+  // Banning Studio itself blocks it for every task, even one that already links to it.
+  s = act(initial(), edit);
+  s = act(s, { type: 'bans', bans: { ...s.bans, sites: [...s.bans.sites, 'studio.youtube.com'] } });
+  assert.equal(offersStudio(s.bans), false);
+  assert.deepEqual(opens(act(s, start)), [false, '']);
+  assert.throws(() => act(s, add('Upload studio.youtube.com')), /studio\.youtube\.com is on your ban list/);
+  // Without a YouTube ban it is an ordinary link, which nothing blocks.
+  s = act(initial(), edit);
+  s = act(s, { type: 'bans', bans: { ...s.bans, sites: ['x.com'] } });
+  assert.deepEqual(opens(act(s, start)), [false, studio]);
+  assert.equal(studyLink(act(act(s, start), 'pause'), now), studio);
 });
 test('an older queue keeps its first task selected and gains a session length', () => {
   const old = initial();

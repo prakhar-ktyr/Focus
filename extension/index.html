@@ -100,8 +100,8 @@
           <button class="outline" id="addTasks">Add task</button>
         </form>
         <p id="addHint">
-          Put a link after a title to attach it. A YouTube video becomes its tutorial. Shift-Return starts a
-          new line.
+          Put a link after a title to attach it. A YouTube video becomes its tutorial, and studio.youtube.com
+          opens YouTube Studio. Shift-Return starts a new line.
         </p>
       </section>
       <footer><span id="summary"></span><span id="complete"></span></footer>
@@ -270,7 +270,11 @@
             autofocus
           ></textarea>
         </label>
-        <label>Resource link (optional)<input id="taskLink" type="url" placeholder="https://…" /></label>
+        <div class="fieldHead">
+          <label for="taskLink">Resource link (optional)</label>
+          <button type="button" class="text" id="studioLink">Use YouTube Studio</button>
+        </div>
+        <input id="taskLink" type="url" placeholder="https://…" />
         <button class="primary">Save task</button>
       </form>
     </dialog>

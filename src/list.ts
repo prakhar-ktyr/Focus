@@ -78,7 +78,7 @@ function render() {
   get('banInfo').textContent =
     (apps
       ? 'The Mac companion hides selected apps during protection. Chrome stays available.'
-      : 'Each site includes its subdomains. Blocking YouTube still allows a chosen tutorial during study.') +
+      : 'Each site includes its subdomains. Blocking YouTube still allows a task’s own tutorial or YouTube Studio link while its timer runs.') +
     (!locked
       ? ''
       : lockedUntil === Infinity

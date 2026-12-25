@@ -8,12 +8,16 @@ import {
   currentTask,
   formatLength,
   formatSpent,
+  isStudio,
   lesson,
   nextBlock,
   nextOnce,
+  offersStudio,
   parseTasks,
+  permittedStudio,
   protectedUntil,
   sameState,
+  studioURL,
   studyLink,
   timeSpent,
   totalStudied,
@@ -34,8 +38,8 @@ const visible = (id: string, show: boolean) => (el(id).hidden = !show);
 const text = (id: string, value: string) => (el(id).textContent = value);
 // The dialog on top, when one dialog opens another.
 const topDialog = () => [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')].at(-1);
-// A blocked website sends its tab here.
-let arrivedBlocked = location.hash === '#blocked';
+// A blocked website sends its tab here. YouTube Studio says so, as a task can open it.
+let arrived = ['#blocked', '#studio'].includes(location.hash) ? location.hash : '';
 const presets = document.querySelectorAll<HTMLButtonElement>('[data-time]');
 const newTasks = el<HTMLTextAreaElement>('newTasks');
 let state: State;
@@ -180,15 +184,17 @@ function render() {
   text('status', statusText(state, now));
   visible('later', !locked);
   text('later', nextOnce(state, now) >= 0 ? 'Change' : next ? 'Turn on sooner' : 'Turn on later');
-  // The notice explains this protection only, not a later one.
-  if (!locked) arrivedBlocked = false;
-  visible('blockedNotice', arrivedBlocked);
+  // The notice explains this protection only, not a later one, and goes once Studio can open.
+  if (!locked || (arrived === '#studio' && permittedStudio(state))) arrived = '';
+  visible('blockedNotice', !!arrived);
   text(
     'blockedText',
-    'That site is on your ban list. ' +
-      (end === Infinity
-        ? 'Your blocks keep it blocked with no end set.'
-        : 'It stays blocked until ' + time(end) + '.'),
+    arrived === '#studio'
+      ? studioHelp()
+      : 'That site is on your ban list. ' +
+          (end === Infinity
+            ? 'Your blocks keep it blocked with no end set.'
+            : 'It stays blocked until ' + time(end) + '.'),
   );
   text(
     'label',
@@ -206,7 +212,10 @@ function render() {
   text(
     'note',
     task
-      ? task.note || 'Pick one small step to get started.'
+      ? task.note ||
+          (offersStudio(state.bans) && isStudio(task.url)
+            ? 'YouTube Studio opens while the timer runs.'
+            : 'Pick one small step to get started.')
       : session
         ? 'Add a task below to keep going.' + (paused ? '' : ' Your timer keeps running.')
         : used
@@ -251,7 +260,10 @@ function render() {
   text(
     'addHint',
     'Put a link after a title to attach it.' +
-      (youTubeBanned(state.bans) ? ' A YouTube video becomes its tutorial.' : '') +
+      (youTubeBanned(state.bans)
+        ? ' A YouTube video becomes its tutorial' +
+          (offersStudio(state.bans) ? ', and studio.youtube.com opens YouTube Studio.' : '.')
+        : '') +
       ' Shift-Return starts a new line.',
   );
   visible('edit', !!task);
@@ -271,6 +283,21 @@ function render() {
   if (dialog('videos').open) renderLesson();
   if (dialog('history').open) renderHistory();
   tick();
+}
+
+// How to open YouTube Studio when it was blocked.
+function studioHelp() {
+  const linked = isStudio(currentTask(state)?.url ?? '');
+  const other = state.tasks.find((task) => isStudio(task.url));
+  return (
+    'YouTube Studio opens while ' +
+    (linked
+      ? 'this task’s timer runs.'
+      : 'the timer runs on a task that links to it' +
+        (other
+          ? ', such as “' + other.title + '”.'
+          : '. Put studio.youtube.com after a task’s title to link it.'))
+  );
 }
 
 // Offer the most recent session length again, including a custom one.
@@ -308,7 +335,7 @@ el('customTime').oninput = () => {
 for (const b of document.querySelectorAll<HTMLButtonElement>('dialog .close'))
   b.onclick = () => b.closest('dialog')!.close();
 el('dismissBlocked').onclick = () => {
-  arrivedBlocked = false;
+  arrived = '';
   history.replaceState(null, '', location.pathname);
   render();
   focusMain();
@@ -348,7 +375,24 @@ el('edit').onclick = () => {
   input('taskTitle').value = task.title;
   input('next').value = task.note;
   input('taskLink').value = task.url;
+  linkHelp();
   dialog('notes').showModal();
+};
+// One click links a task to YouTube Studio, which a YouTube ban otherwise blocks.
+function linkHelp() {
+  visible('studioLink', offersStudio(state.bans) && !isStudio(input('taskLink').value));
+}
+input('taskLink').oninput = linkHelp;
+input('taskLink').onchange = () => {
+  // An address typed without https:// is still a link.
+  const typed = input('taskLink').value.trim();
+  if (/^[\w-]+(\.[\w-]+)+([/?#]|$)/.test(typed)) input('taskLink').value = 'https://' + typed;
+  linkHelp();
+};
+el('studioLink').onclick = () => {
+  input('taskLink').value = studioURL;
+  linkHelp();
+  el('update').querySelector<HTMLElement>('.primary')!.focus();
 };
 el('update').onsubmit = async (event) => {
   event.preventDefault();

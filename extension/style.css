@@ -522,6 +522,15 @@ input[role='switch']:checked::before {
   font-size: 14px;
   font-weight: 550;
 }
+/* The fields of a task sit closer to their labels than those of a block. */
+#update .fieldHead {
+  min-height: 0;
+  margin: 0;
+}
+#studioLink {
+  margin: -7px -9px -7px 0;
+  text-align: right;
+}
 .presets {
   display: flex;
   flex-wrap: wrap;

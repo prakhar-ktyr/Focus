@@ -48,7 +48,7 @@ export type State = {
 
 // The dashboard compares this with the running worker. Chrome can serve new
 // files to a page while the previous service worker is still running.
-export const API = 10;
+export const API = 11;
 // There is no early unlock, so cap a single session to limit a mistyped length.
 export const MIN_MINUTES = 5;
 export const MAX_MINUTES = 8 * 60;
@@ -129,8 +129,22 @@ export const watchURL = (id: string) => 'https://www.youtube.com/watch?v=' + id;
 const lessonHost = new URL(watchURL('')).hostname;
 // Lessons get around a YouTube ban, so they only need limits while YouTube is banned.
 export const youTubeBanned = (bans: Bans) => includesSite(lessonHost, domains(bans));
-// While protection is on with YouTube banned, YouTube is blocked apart from a lesson that may play.
+// While protection is on with YouTube banned, YouTube is blocked apart from a lesson that may play
+// and YouTube Studio when it may open.
 export const youTubeBlocked = (s: Pick<State, 'bans' | 'until'>) => !!s.until && youTubeBanned(s.bans);
+
+// YouTube Studio is where people upload videos and see their stats and comments. It has no feed,
+// so a YouTube ban leaves it to tasks that link to it, unless Studio itself is on the ban list.
+const studioHost = 'studio.youtube.com';
+export const studioURL = 'https://' + studioHost;
+export const offersStudio = (bans: Bans) => youTubeBanned(bans) && !bans.sites.includes(studioHost);
+export function isStudio(link: string): boolean {
+  try {
+    return new URL(link).host === studioHost;
+  } catch {
+    return false;
+  }
+}
 
 // Whether a task's link opens a site on the ban list.
 export function bannedLink(link: string, bans: Bans): boolean {
@@ -163,6 +177,8 @@ export function formatLength(minutes: number): string {
 
 const markdownLink = /\[([^\]]*)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/i;
 const bareLink = /https?:\/\/[^\s<>"]+/i;
+// YouTube Studio's address also works as people type it, without https://.
+const typedStudio = /(?<![\w./@-])studio\.youtube\.com(?:\/[^\s<>"]*)?(?!\.?[\w-])/i;
 
 // Keep balanced parentheses, as in Wikipedia links, but not sentence punctuation.
 function trimLink(link: string) {
@@ -195,15 +211,16 @@ export function parseTasks(text: string): NewTask[] {
       .replace(/^\[[ xX]?\]\s+/, '');
     let url = '';
     const markdown = line.match(markdownLink);
-    const bare = markdown ? null : line.match(bareLink);
+    const bare = markdown ? null : (line.match(bareLink) ?? line.match(typedStudio));
     if (markdown) {
       url = markdown[2];
       line = line.replace(markdown[0], ' ' + markdown[1] + ' ');
     } else if (bare) {
-      url = trimLink(bare[0]);
+      const found = trimLink(bare[0]);
+      url = /^https?:/i.test(found) ? found : 'https://' + found;
       // Drop brackets and punctuation attached to the link.
       let start = bare.index!;
-      let stop = start + url.length;
+      let stop = start + found.length;
       while (start > 0 && '(<['.includes(line[start - 1])) start--;
       while (stop < line.length && ')>].,;:!?'.includes(line[stop])) stop++;
       line = line.slice(0, start) + ' ' + line.slice(stop);
@@ -226,7 +243,7 @@ export function lesson(state: State): string | undefined {
 export function studyLink(state: State, now: number): string {
   const video = lesson(state);
   const url = currentTask(state)?.url ?? '';
-  const blocked = state.until > now && bannedLink(url, state.bans);
+  const blocked = state.until > now && bannedLink(url, state.bans) && !permittedStudio(state);
   return (url && !blocked ? url : '') || (video ? watchURL(video) : '');
 }
 
@@ -247,8 +264,15 @@ export function formatSpent(ms: number): string {
   return minutes ? formatLength(minutes) : ms > 0 ? '< 1 min' : '0 min';
 }
 
+// A lesson and YouTube Studio open only while the timer runs on the task they belong to.
+const running = (state: State) => !!state.until && !!state.session && !state.session.pausedAt;
+
 export function permittedVideo(state: State): string | undefined {
-  return state.until && state.session && !state.session.pausedAt ? lesson(state) : undefined;
+  return running(state) ? lesson(state) : undefined;
+}
+
+export function permittedStudio(state: State): boolean {
+  return running(state) && offersStudio(state.bans) && isStudio(currentTask(state)?.url ?? '');
 }
 
 // Resolve overlaps up front so that restarting the browser cannot replenish
@@ -356,8 +380,8 @@ function migrate(stored: StoredState): State {
   return s;
 }
 
-// A link to a banned site is refused, except a single YouTube video, which becomes
-// the task's lesson. `saved` is the lesson the task already has.
+// A link to a banned site is refused, except YouTube Studio and a single YouTube video,
+// which becomes the task's lesson. `saved` is the lesson the task already has.
 function checkTask(input: NewTask, s: State, saved?: string): Omit<Task, 'id'> {
   const [title, note, url] = [input.title, input.note, input.url].map((v) => String(v ?? '').trim());
   if (!title) throw Error('Enter a task title.');
@@ -381,11 +405,11 @@ function checkTask(input: NewTask, s: State, saved?: string): Omit<Task, 'id'> {
       if (s.until && video !== saved) throw Error('You can save new YouTube lessons after protection ends.');
       return { title, note, url: '', video };
     }
-    if (includesSite(hostOf(parsed), banned)) {
+    if (includesSite(hostOf(parsed), banned) && !(isStudio(url) && offersStudio(s.bans))) {
       const host = hostOf(parsed).replace(/^www\./, '');
       throw Error(
-        includesSite(host, ['youtube.com', 'youtu.be'])
-          ? 'Link to one YouTube video with a youtube.com/watch or youtu.be link.'
+        host !== studioHost && includesSite(host, ['youtube.com', 'youtu.be'])
+          ? 'Link to one YouTube video with a youtube.com/watch or youtu.be link, or to studio.youtube.com.'
           : host + ' is on your ban list. Link a study resource instead.',
       );
     }
